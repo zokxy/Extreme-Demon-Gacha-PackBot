@@ -1,5 +1,6 @@
 package com.dgbot
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -18,8 +20,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 object BotState {
     private val main = Handler(Looper.getMainLooper())
@@ -35,7 +35,7 @@ object BotState {
     fun log(msg: String) {
         synchronized(entries) {
             if (entries.size >= 60) entries.removeFirst()
-            entries.addLast("${timeFmt.format(Date())}$msg")
+            entries.addLast("${timeFmt.format(Date())}  $msg")
         }
         notifyUi()
     }
@@ -48,10 +48,12 @@ object BotState {
 }
 
 class BotService : Service() {
-    private val exec = Executors.newSingleThreadScheduledExecutor()
+    private val exec = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private lateinit var nm: NotificationManager
-    private var task: ScheduledFuture<*>? = null
+    private lateinit var am: AlarmManager
+    private lateinit var pm: PowerManager
     private var targetBatch = 1
     private var dropNotifId = 100
 
@@ -59,6 +61,8 @@ class BotService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         nm = getSystemService(NotificationManager::class.java)
+        am = getSystemService(AlarmManager::class.java)
+        pm = getSystemService(PowerManager::class.java)
         Net.ua(this)
         setupChannels()
     }
@@ -76,16 +80,19 @@ class BotService : Service() {
             } else {
                 startForeground(STATUS_ID, notif)
             }
-            schedule(200)
+            runStep()
         } else if (intent?.action == ACTION_POKE) {
+            cancelScheduled()
             rollTarget()
-            schedule(200)
+            runStep()
+        } else if (intent?.action == ACTION_ALARM) {
+            runStep()
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        task?.cancel(true)
+        cancelScheduled()
         exec.shutdownNow()
         BotState.running = false
         BotState.nextAt = 0L
@@ -96,6 +103,21 @@ class BotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun alarmPi(): PendingIntent {
+        val intent = Intent(this, BotService::class.java).setAction(ACTION_ALARM)
+        return PendingIntent.getForegroundService(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelScheduled() {
+        am.cancel(alarmPi())
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
     private fun rollTarget() {
         val lo = minOf(prefs.minBatch, prefs.maxBatch)
         val hi = maxOf(prefs.minBatch, prefs.maxBatch)
@@ -103,12 +125,29 @@ class BotService : Service() {
     }
 
     private fun schedule(delayMs: Long) {
-        task?.cancel(false)
-        task = exec.schedule(
-            Runnable { runCatching { step() }.onFailure(::onError) },
-            delayMs,
-            TimeUnit.MILLISECONDS
-        )
+        cancelScheduled()
+        if (!BotState.running) return
+        if (delayMs <= 5_000L) {
+            mainHandler.postDelayed({ runStep() }, delayMs)
+        } else {
+            val triggerAt = System.currentTimeMillis() + delayMs
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmPi())
+        }
+    }
+
+    private fun runStep() {
+        if (!BotState.running) return
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dgbot:step").apply {
+            setReferenceCounted(false)
+            acquire(30_000L)
+        }
+        exec.execute {
+            try {
+                runCatching { step() }.onFailure(::onError)
+            } finally {
+                if (wl.isHeld) wl.release()
+            }
+        }
     }
 
     private fun onError(e: Throwable) {
@@ -164,7 +203,12 @@ class BotService : Service() {
             val payload = JSONObject()
                 .put("requestId", UUID.randomUUID().toString())
                 .put("count", avail)
-            val openResp = Net.post(this, "/api/packs/open", payload)
+            var openResp = Net.post(this, "/api/packs/open", payload)
+            if (openResp.code == 403) {
+                BotState.log("Cloudflare 403 при открытии, обновляю куку...")
+                Net.refreshCloudflare(this)
+                openResp = Net.post(this, "/api/packs/open", payload)
+            }
             val data = openResp.json
             if (openResp.code == 200 && data != null) {
                 val openedNow = data.optInt("opened", avail)
@@ -261,6 +305,7 @@ class BotService : Service() {
 
     companion object {
         const val ACTION_POKE = "com.dgbot.POKE"
+        private const val ACTION_ALARM = "com.dgbot.ALARM"
         private const val CH_STATUS = "bot_status"
         private const val CH_DROP = "bot_drop"
         private const val STATUS_ID = 1
