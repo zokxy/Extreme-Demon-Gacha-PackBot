@@ -123,6 +123,14 @@ class MainActivity : Activity() {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }, weight(1f, start = 6))
             })
+            addView(pillBtn("Проверить обновления", "#374151") {
+                Updater.checkAndUpdate(this@MainActivity, silent = false)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            })
         })
 
         //настр
