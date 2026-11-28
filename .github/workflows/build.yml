@@ -2,7 +2,13 @@ name: Build APK
 
 on:
   push:
+    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -16,8 +22,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: 8.9
-      - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v6
+
+      - name: Build APK
+        env:
+          APP_VERSION: ${{ github.event.release.tag_name || '1.0.0' }}
+        run: gradle assembleDebug
+
+      - name: Upload Artifact
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v6
         with:
           name: demongacha-bot-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Attach APK to Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "DG-PackBot-${TAG}.apk"
+          gh release upload "$TAG" "DG-PackBot-${TAG}.apk" --clobber
