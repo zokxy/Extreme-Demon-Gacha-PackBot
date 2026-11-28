@@ -9,6 +9,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -43,6 +45,14 @@ class MainActivity : Activity() {
     private lateinit var tierSp: Spinner
     private lateinit var holoSw: Switch
     private lateinit var newSw: Switch
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            syncUi()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -179,17 +189,25 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         BotState.onUpdate = { syncUi() }
-        syncUi()
+        uiHandler.removeCallbacks(tick)
+        uiHandler.post(tick)
         checkAccount()
     }
 
     override fun onPause() {
         BotState.onUpdate = null
+        uiHandler.removeCallbacks(tick)
         super.onPause()
     }
 
     private fun syncUi() {
-        statusTv.text = "${BotState.status}  •  открыто: ${BotState.opened}"
+        val left = (BotState.nextAt - System.currentTimeMillis()) / 1000
+        val cd = if (BotState.running && left > 0) {
+            val m = left / 60
+            val s = left % 60
+            " (${m}м ${s.toString().padStart(2, '0')}с)"
+        } else ""
+        statusTv.text = "${BotState.status}$cd  •  открыто: ${BotState.opened}"
         toggleBtn.text = if (BotState.running) "Остановить" else "Запустить"
         (toggleBtn.background as GradientDrawable).setColor(
             Color.parseColor(if (BotState.running) "#DC2626" else "#16A34A")
