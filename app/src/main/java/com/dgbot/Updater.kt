@@ -1,0 +1,127 @@
+package com.dgbot
+
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import android.widget.Toast
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+class ApkProvider : ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = "application/vnd.android.package-archive"
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val file = File(context!!.cacheDir, "update.apk")
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+    override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun insert(u: Uri, v: ContentValues?): Uri? = null
+    override fun delete(u: Uri, s: String?, a: Array<out String>?) = 0
+    override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+}
+
+object Updater {
+    private const val REPO = "zokxy/Extreme-Demon-Gacha-PackBot"
+
+    private fun parseVer(v: String): Int {
+        val p = v.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        return p.getOrElse(0) { 0 } * 10000 + p.getOrElse(1) { 0 } * 100 + p.getOrElse(2) { 0 }
+    }
+
+    private fun curVersion(ctx: Context): String {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        return pi.versionName.orEmpty().ifEmpty { "0.0.0" }
+    }
+
+    fun checkAndUpdate(act: Activity, silent: Boolean = false) {
+        thread {
+            runCatching {
+                val conn = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "DG-PackBot")
+                }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+
+                if (code == 404) {
+                    if (!silent) toast(act, "Релизов пока нет")
+                    return@thread
+                }
+                if (code != 200) {
+                    if (!silent) toast(act, "Не удалось проверить: HTTP $code")
+                    return@thread
+                }
+
+                val json = JSONObject(body)
+                val tag = json.optString("tag_name")
+                val localVer = curVersion(act)
+                if (parseVer(tag) <= parseVer(localVer)) {
+                    if (!silent) toast(act, "Уже стоит последняя версия ($localVer)")
+                    return@thread
+                }
+
+                val assets = json.optJSONArray("assets") ?: return@thread
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    if (a.optString("name").endsWith(".apk")) {
+                        apkUrl = a.optString("browser_download_url")
+                        break
+                    }
+                }
+                if (apkUrl.isEmpty()) {
+                    if (!silent) toast(act, "В релизе $tag ещё собирается APK, попробуй через минуту")
+                    return@thread
+                }
+
+                toast(act, "Качаю $tag...")
+                val dl = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                    setRequestProperty("User-Agent", "DG-PackBot")
+                }
+                val outFile = File(act.cacheDir, "update.apk")
+                dl.inputStream.use { inp -> outFile.outputStream().use { inp.copyTo(it) } }
+                dl.disconnect()
+
+                act.runOnUiThread { install(act) }
+            }.onFailure {
+                if (!silent) toast(act, "Ошибка обновления: ${it.message}")
+            }
+        }
+    }
+
+    private fun install(act: Activity) {
+        if (!act.packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(act, "Разреши установку из этого приложения и нажми ещё раз", Toast.LENGTH_LONG).show()
+            act.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))
+            )
+            return
+        }
+        val uri = Uri.parse("content://com.dgbot.apk/update.apk")
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        act.startActivity(intent)
+    }
+
+    private fun toast(act: Activity, msg: String) {
+        act.runOnUiThread { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show() }
+    }
+}
