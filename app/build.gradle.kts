@@ -11,8 +11,30 @@ android {
         applicationId = "com.dgbot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        val rawVer = (System.getenv("APP_VERSION") ?: "1.0.0").removePrefix("v")
+        val p = rawVer.split(".").map { it.toIntOrNull() ?: 0 }
+        versionCode = (p.getOrElse(0) { 1 } * 10000 + p.getOrElse(1) { 0 } * 100 + p.getOrElse(2) { 0 }).coerceAtLeast(1)
+        versionName = rawVer
+    }
+
+    signingConfigs {
+        create("bot") {
+            val ks = file("bot.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("KS_PASS") ?: "dgbot123"
+                keyAlias = "bot"
+                keyPassword = System.getenv("KS_PASS") ?: "dgbot123"
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (file("bot.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("bot")
+            }
+        }
     }
 
     compileOptions {
