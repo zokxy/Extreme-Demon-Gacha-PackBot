@@ -17,7 +17,7 @@ jobs:
         with:
           gradle-version: 8.9
       - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: demongacha-bot-apk
           path: app/build/outputs/apk/debug/app-debug.apk
