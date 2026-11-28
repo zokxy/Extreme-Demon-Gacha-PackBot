@@ -1,0 +1,259 @@
+package com.dgbot
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+object BotState {
+    private val main = Handler(Looper.getMainLooper())
+    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private val entries = ArrayDeque<String>(64)
+
+    @Volatile var running = false
+    @Volatile var status = "Остановлен"
+    @Volatile var opened = 0
+    @Volatile var onUpdate: (() -> Unit)? = null
+
+    fun log(msg: String) {
+        synchronized(entries) {
+            if (entries.size >= 60) entries.removeFirst()
+            entries.addLast("${timeFmt.format(Date())}  $msg")
+        }
+        notifyUi()
+    }
+
+    fun dumpLogs(): String = synchronized(entries) { entries.joinToString("\n") }
+
+    fun notifyUi() {
+        main.post { onUpdate?.invoke() }
+    }
+}
+
+class BotService : Service() {
+    private val exec = Executors.newSingleThreadScheduledExecutor()
+    private lateinit var prefs: Prefs
+    private lateinit var nm: NotificationManager
+    private var task: ScheduledFuture<*>? = null
+    private var targetBatch = 1
+    private var dropNotifId = 100
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        nm = getSystemService(NotificationManager::class.java)
+        Net.ua(this)
+        setupChannels()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!BotState.running) {
+            BotState.running = true
+            BotState.status = "Запуск..."
+            BotState.log("Бот запущен")
+            rollTarget()
+            val notif = buildStatusNotif("Подключаюсь...")
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(STATUS_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(STATUS_ID, notif)
+            }
+            schedule(200)
+        } else if (intent?.action == ACTION_POKE) {
+            rollTarget()
+            schedule(200)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        task?.cancel(true)
+        exec.shutdownNow()
+        BotState.running = false
+        BotState.status = "Остановлен"
+        BotState.log("Бот остановлен")
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun rollTarget() {
+        val lo = minOf(prefs.minBatch, prefs.maxBatch)
+        val hi = maxOf(prefs.minBatch, prefs.maxBatch)
+        targetBatch = (lo..hi).random()
+    }
+
+    private fun schedule(delayMs: Long) {
+        task?.cancel(false)
+        task = exec.schedule({ runCatching { step() }.onFailure(::onError) }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun onError(e: Throwable) {
+        if (!BotState.running) return
+        BotState.log("Ошибка: ${e.message ?: e.javaClass.simpleName}")
+        setStatus("Ошибка сети, повтор через 30с")
+        schedule(30_000)
+    }
+
+    private fun step() {
+        if (!BotState.running) return
+
+        if (prefs.inSleepWindow()) {
+            setStatus("Ночная пауза до ${prefs.sleepTo}:00")
+            schedule(5 * 60_000L)
+            return
+        }
+
+        val lo = minOf(prefs.minBatch, prefs.maxBatch)
+        val hi = maxOf(prefs.minBatch, prefs.maxBatch)
+        if (targetBatch !in lo..hi) targetBatch = (lo..hi).random()
+
+        var r = Net.get(this, "/api/packs")
+        if (r.code == 403) {
+            BotState.log("Cloudflare 403, обновляю куку...")
+            Net.refreshCloudflare(this)
+            r = Net.get(this, "/api/packs")
+        }
+
+        if (r.code == 401) {
+            BotState.log("Сессия истекла — войди через Discord заново")
+            setStatus("Нужна авторизация")
+            stopSelf()
+            return
+        }
+
+        var ps = r.json
+        if (r.code != 200 || ps == null) {
+            BotState.log("/api/packs -> HTTP ${r.code}")
+            setStatus("HTTP ${r.code}, повтор через 30с")
+            schedule(30_000)
+            return
+        }
+
+        val packs = ps.optInt("packs")
+        val bonus = ps.optInt("bonus")
+        val cap = ps.optInt("cap", 10)
+        val avail = packs + if (prefs.openBonus) bonus else 0
+
+        if (avail > 0 && (avail >= targetBatch || packs >= cap)) {
+            val payload = JSONObject()
+                .put("requestId", UUID.randomUUID().toString())
+                .put("count", avail)
+            val openResp = Net.post(this, "/api/packs/open", payload)
+            val data = openResp.json
+            if (openResp.code == 200 && data != null) {
+                val openedNow = data.optInt("opened", avail)
+                val cards = data.optJSONArray("cards") ?: JSONArray()
+                BotState.opened += openedNow
+                BotState.log("Открыто $openedNow пак. (${cards.length()} карт)")
+                processDrops(cards)
+                ps = data.optJSONObject("packState") ?: ps
+                rollTarget()
+            } else {
+                val err = data?.optString("error").orEmpty().ifEmpty { "HTTP ${openResp.code}" }
+                BotState.log("Не открылось: $err")
+                setStatus("Ошибка открытия, повтор через 30с")
+                schedule(30_000)
+                return
+            }
+        }
+
+        val curPacks = ps.optInt("packs")
+        val curAvail = curPacks + if (prefs.openBonus) ps.optInt("bonus") else 0
+        val nextAt = ps.optLong("nextPackAt", 0L)
+        val serverNow = ps.optLong("serverNow", System.currentTimeMillis())
+        val intervalMs = ps.optLong("intervalMs", 600_000L)
+        val jLo = minOf(prefs.minJitter, prefs.maxJitter)
+        val jHi = maxOf(prefs.minJitter, prefs.maxJitter)
+        val jitterMs = (jLo..jHi).random() * 1000L
+
+        val waitMs = if (nextAt == 0L) {
+            jitterMs
+        } else {
+            val left = maxOf(0L, nextAt - serverNow)
+            val need = maxOf(1, targetBatch - curAvail)
+            maxOf(2_000L, left + (need - 1) * intervalMs + jitterMs)
+        }
+
+        val mins = waitMs / 60_000
+        val secs = (waitMs / 1000) % 60
+        setStatus("Жду ${mins}м ${secs}с (цель: $targetBatch, есть: $curAvail/$cap)")
+        schedule(waitMs)
+    }
+
+    private fun processDrops(cards: JSONArray) {
+        val alerts = mutableListOf<String>()
+        for (i in 0 until cards.length()) {
+            val c = cards.getJSONObject(i)
+            val tier = c.optString("tier", "Common")
+            val tierIdx = Prefs.TIERS.indexOf(tier).coerceAtLeast(0)
+            val holo = c.optBoolean("holo", false)
+            val rawNew = c.opt("isNew")
+            val isNew = rawNew != null && rawNew != JSONObject.NULL && rawNew != false && rawNew != ""
+            val line = "#${c.optInt("rank")} ${c.optString("name")} [$tier${if (holo) " HOLO" else ""}${if (isNew) " NEW" else ""}]"
+
+            if (tierIdx >= 3 || holo || isNew) BotState.log("  $line")
+
+            val hit = tierIdx >= prefs.notifyTier || (prefs.notifyHolo && holo) || (prefs.notifyNew && isNew)
+            if (hit) alerts.add(line)
+        }
+
+        if (alerts.isNotEmpty()) {
+            val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val notif = Notification.Builder(this, CH_DROP)
+                .setSmallIcon(android.R.drawable.star_on)
+                .setContentTitle(if (alerts.size == 1) "Выпал дроп!" else "Выпало карт: ${alerts.size}")
+                .setContentText(alerts.first())
+                .setStyle(Notification.BigTextStyle().bigText(alerts.joinToString("\n")))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(dropNotifId++, notif)
+        }
+    }
+
+    private fun setStatus(text: String) {
+        BotState.status = text
+        BotState.notifyUi()
+        nm.notify(STATUS_ID, buildStatusNotif("$text • открыто: ${BotState.opened}"))
+    }
+
+    private fun buildStatusNotif(text: String): Notification {
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CH_STATUS)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("DG PackBot")
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun setupChannels() {
+        nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Статус бота", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_DROP, "Редкий дроп", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    companion object {
+        const val ACTION_POKE = "com.dgbot.POKE"
+        private const val CH_STATUS = "bot_status"
+        private const val CH_DROP = "bot_drop"
+        private const val STATUS_ID = 1
+    }
+}
