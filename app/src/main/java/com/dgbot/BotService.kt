@@ -29,12 +29,13 @@ object BotState {
     @Volatile var running = false
     @Volatile var status = "Остановлен"
     @Volatile var opened = 0
+    @Volatile var nextAt = 0L
     @Volatile var onUpdate: (() -> Unit)? = null
 
     fun log(msg: String) {
         synchronized(entries) {
             if (entries.size >= 60) entries.removeFirst()
-            entries.addLast("${timeFmt.format(Date())}  $msg")
+            entries.addLast("${timeFmt.format(Date())}$msg")
         }
         notifyUi()
     }
@@ -66,6 +67,7 @@ class BotService : Service() {
         if (!BotState.running) {
             BotState.running = true
             BotState.status = "Запуск..."
+            BotState.nextAt = 0L
             BotState.log("Бот запущен")
             rollTarget()
             val notif = buildStatusNotif("Подключаюсь...")
@@ -86,6 +88,7 @@ class BotService : Service() {
         task?.cancel(true)
         exec.shutdownNow()
         BotState.running = false
+        BotState.nextAt = 0L
         BotState.status = "Остановлен"
         BotState.log("Бот остановлен")
         super.onDestroy()
@@ -110,6 +113,7 @@ class BotService : Service() {
 
     private fun onError(e: Throwable) {
         if (!BotState.running) return
+        BotState.nextAt = 0L
         BotState.log("Ошибка: ${e.message ?: e.javaClass.simpleName}")
         setStatus("Ошибка сети, повтор через 30с")
         schedule(30_000)
@@ -117,6 +121,7 @@ class BotService : Service() {
 
     private fun step() {
         if (!BotState.running) return
+        BotState.nextAt = 0L
 
         if (prefs.inSleepWindow()) {
             setStatus("Ночная пауза до ${prefs.sleepTo}:00")
@@ -195,9 +200,9 @@ class BotService : Service() {
             maxOf(2_000L, left + (need - 1) * intervalMs + jitterMs)
         }
 
-        val mins = waitMs / 60_000
-        val secs = (waitMs / 1000) % 60
-        setStatus("Жду ${mins}м ${secs}с (цель: $targetBatch, есть: $curAvail/$cap)")
+        BotState.nextAt = System.currentTimeMillis() + waitMs
+        val at = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(BotState.nextAt))
+        setStatus("Открою в $at (цель: $targetBatch, есть: $curAvail/$cap)")
         schedule(waitMs)
     }
 
