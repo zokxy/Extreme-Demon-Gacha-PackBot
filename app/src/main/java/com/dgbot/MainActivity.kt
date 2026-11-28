@@ -192,6 +192,7 @@ class MainActivity : Activity() {
 
         scroll.addView(root)
         setContentView(scroll)
+        Updater.checkAndUpdate(this, silent = true)
     }
 
     override fun onResume() {
