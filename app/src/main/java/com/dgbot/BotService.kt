@@ -101,7 +101,11 @@ class BotService : Service() {
 
     private fun schedule(delayMs: Long) {
         task?.cancel(false)
-        task = exec.schedule({ runCatching { step() }.onFailure(::onError) }, delayMs, TimeUnit.MILLISECONDS)
+        task = exec.schedule(
+            Runnable { runCatching { step() }.onFailure(::onError) },
+            delayMs,
+            TimeUnit.MILLISECONDS
+        )
     }
 
     private fun onError(e: Throwable) {
