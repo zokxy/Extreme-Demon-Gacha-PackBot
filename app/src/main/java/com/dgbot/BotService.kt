@@ -8,6 +8,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -15,6 +19,7 @@ import android.os.Looper
 import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,6 +59,8 @@ class BotService : Service() {
     private lateinit var nm: NotificationManager
     private lateinit var am: AlarmManager
     private lateinit var pm: PowerManager
+    private lateinit var cm: ConnectivityManager
+    private var netCb: ConnectivityManager.NetworkCallback? = null
     private var targetBatch = 1
     private var dropNotifId = 100
 
@@ -63,6 +70,7 @@ class BotService : Service() {
         nm = getSystemService(NotificationManager::class.java)
         am = getSystemService(AlarmManager::class.java)
         pm = getSystemService(PowerManager::class.java)
+        cm = getSystemService(ConnectivityManager::class.java)
         Net.ua(this)
         setupChannels()
     }
@@ -113,9 +121,41 @@ class BotService : Service() {
         )
     }
 
+    @Synchronized
+    private fun cancelNetWait() {
+        netCb?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        netCb = null
+    }
+
     private fun cancelScheduled() {
+        cancelNetWait()
         am.cancel(alarmPi())
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun hasInternet(): Boolean {
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    @Synchronized
+    private fun waitForNetwork() {
+        cancelScheduled()
+        if (!BotState.running) return
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                cancelNetWait()
+                mainHandler.postDelayed({ runStep() }, 2_000L)
+            }
+        }
+        netCb = cb
+        runCatching { cm.registerNetworkCallback(req, cb) }.onFailure {
+            netCb = null
+            schedule(30_000)
+        }
     }
 
     private fun rollTarget() {
@@ -131,7 +171,11 @@ class BotService : Service() {
             mainHandler.postDelayed({ runStep() }, delayMs)
         } else {
             val triggerAt = System.currentTimeMillis() + delayMs
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmPi())
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmPi())
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, alarmPi())
+            }
         }
     }
 
@@ -139,7 +183,7 @@ class BotService : Service() {
         if (!BotState.running) return
         val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dgbot:step").apply {
             setReferenceCounted(false)
-            acquire(30_000L)
+            acquire(35_000L)
         }
         exec.execute {
             try {
@@ -150,12 +194,26 @@ class BotService : Service() {
         }
     }
 
+    private fun <T> withDnsRetry(block: () -> T): T {
+        return try {
+            block()
+        } catch (e: UnknownHostException) {
+            Thread.sleep(3_000L)
+            block()
+        }
+    }
+
     private fun onError(e: Throwable) {
         if (!BotState.running) return
         BotState.nextAt = 0L
         BotState.log("Ошибка: ${e.message ?: e.javaClass.simpleName}")
-        setStatus("Ошибка сети, повтор через 30с")
-        schedule(30_000)
+        if (!hasInternet()) {
+            setStatus("Нет сети, жду подключения...")
+            waitForNetwork()
+        } else {
+            setStatus("Ошибка сети, повтор через 30с")
+            schedule(30_000)
+        }
     }
 
     private fun step() {
@@ -172,11 +230,11 @@ class BotService : Service() {
         val hi = maxOf(prefs.minBatch, prefs.maxBatch)
         if (targetBatch !in lo..hi) targetBatch = (lo..hi).random()
 
-        var r = Net.get(this, "/api/packs")
+        var r = withDnsRetry { Net.get(this, "/api/packs") }
         if (r.code == 403) {
             BotState.log("Cloudflare 403, обновляю куку...")
             Net.refreshCloudflare(this)
-            r = Net.get(this, "/api/packs")
+            r = withDnsRetry { Net.get(this, "/api/packs") }
         }
 
         if (r.code == 401) {
@@ -203,11 +261,11 @@ class BotService : Service() {
             val payload = JSONObject()
                 .put("requestId", UUID.randomUUID().toString())
                 .put("count", avail)
-            var openResp = Net.post(this, "/api/packs/open", payload)
+            var openResp = withDnsRetry { Net.post(this, "/api/packs/open", payload) }
             if (openResp.code == 403) {
                 BotState.log("Cloudflare 403 при открытии, обновляю куку...")
                 Net.refreshCloudflare(this)
-                openResp = Net.post(this, "/api/packs/open", payload)
+                openResp = withDnsRetry { Net.post(this, "/api/packs/open", payload) }
             }
             val data = openResp.json
             if (openResp.code == 200 && data != null) {
