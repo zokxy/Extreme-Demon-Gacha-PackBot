@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var minJitEt: EditText
     private lateinit var maxJitEt: EditText
     private lateinit var bonusSw: Switch
+    private lateinit var swAutoStart: Switch
     private lateinit var sleepSw: Switch
     private lateinit var sleepFromEt: EditText
     private lateinit var sleepToEt: EditText
@@ -56,6 +57,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BotState.init(this)
         prefs = Prefs(this)
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -89,7 +91,6 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
         })
 
-        //акк
         root.addView(card().apply {
             accountTv = TextView(context).apply {
                 text = "Проверяю аккаунт..."
@@ -133,7 +134,6 @@ class MainActivity : Activity() {
             })
         })
 
-        //настр
         root.addView(card().apply {
             addView(sectionTitle("Настройки"))
 
@@ -146,8 +146,9 @@ class MainActivity : Activity() {
             addView(rangeRow("Разброс (сек)", minJitEt, maxJitEt))
 
             bonusSw = switchRow("Тратить бонусные паки", prefs.openBonus).also { addView(it.first) }.second
-
+            swAutoStart = switchRow("Автозапуск после перезагрузки", prefs.autoStart).also { addView(it.first) }.second
             sleepSw = switchRow("Ночная пауза (часы)", prefs.sleepOn).also { addView(it.first) }.second
+
             sleepFromEt = numEt(prefs.sleepFrom)
             sleepToEt = numEt(prefs.sleepTo)
             addView(rangeRow("С / до (0–23)", sleepFromEt, sleepToEt))
@@ -178,7 +179,6 @@ class MainActivity : Activity() {
             })
         })
 
-        //лог
         root.addView(card().apply {
             addView(sectionTitle("Лог"))
             logTv = TextView(context).apply {
@@ -188,6 +188,14 @@ class MainActivity : Activity() {
                 setPadding(0, dp(6), 0, 0)
             }
             addView(logTv)
+            addView(pillBtn("Очистить лог", "#374151") {
+                BotState.clearLogs(resetOpened = false)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            })
         })
 
         scroll.addView(root)
@@ -250,6 +258,7 @@ class MainActivity : Activity() {
         prefs.minJitter = minJitEt.text.toString().toIntOrNull() ?: 10
         prefs.maxJitter = maxJitEt.text.toString().toIntOrNull() ?: 60
         prefs.openBonus = bonusSw.isChecked
+        prefs.autoStart = swAutoStart.isChecked
         prefs.sleepOn = sleepSw.isChecked
         prefs.sleepFrom = sleepFromEt.text.toString().toIntOrNull() ?: 1
         prefs.sleepTo = sleepToEt.text.toString().toIntOrNull() ?: 8
