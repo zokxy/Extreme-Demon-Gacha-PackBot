@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -12,27 +13,49 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowInsets
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
-    private lateinit var accountTv: TextView
+    private lateinit var profileNameTv: TextView
+    private lateinit var profileStatsTv: TextView
     private lateinit var statusTv: TextView
     private lateinit var logTv: TextView
     private lateinit var toggleBtn: Button
+    private lateinit var promoEt: EditText
+
+    private lateinit var dropsList: LinearLayout
+    private lateinit var dropsCountTv: TextView
+    private lateinit var searchEt: EditText
+    private lateinit var filterTierSp: Spinner
+    private lateinit var filterHoloBtn: Button
+    private lateinit var filterNewBtn: Button
+    private var onlyHolo = false
+    private var onlyNew = false
+    private var renderedDropsVer = -1
 
     private lateinit var minBatchEt: EditText
     private lateinit var maxBatchEt: EditText
@@ -47,6 +70,11 @@ class MainActivity : Activity() {
     private lateinit var holoSw: Switch
     private lateinit var newSw: Switch
 
+    private lateinit var tabViews: List<View>
+    private lateinit var navBtns: List<TextView>
+    private var currentTab = 0
+
+    private val dropTimeFmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
     private val uiHandler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -66,55 +94,116 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
-        val scroll = ScrollView(this).apply {
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0F1117"))
-            clipToPadding = false
+        }
+
+        val contentHost = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+
+        val homeView = buildHomeTab()
+        val dropsView = buildDropsTab()
+        val settingsView = buildSettingsTab()
+        tabViews = listOf(homeView, dropsView, settingsView)
+        tabViews.forEach { contentHost.addView(it) }
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#232836"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        }
+
+        val navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#141821"))
+        }
+
+        navBtns = listOf("Главная", "Дропы", "Настройки").mapIndexed { idx, title ->
+            TextView(this).apply {
+                text = title
+                textSize = 13.5f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(13), 0, dp(13))
+                setOnClickListener { selectTab(idx) }
+                navBar.addView(this, weight(1f))
+            }
         }
 
         if (Build.VERSION.SDK_INT >= 30) {
-            scroll.setOnApplyWindowInsetsListener { v, insets ->
+            shell.setOnApplyWindowInsetsListener { _, insets ->
                 val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(b.left, b.top, b.right, b.bottom)
+                contentHost.setPadding(b.left, b.top, b.right, 0)
+                navBar.setPadding(b.left, 0, b.right, b.bottom)
                 insets
             }
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
-        }
+        shell.addView(contentHost)
+        shell.addView(divider)
+        shell.addView(navBar)
+        setContentView(shell)
+        selectTab(0)
+        Updater.checkAndUpdate(this, silent = true)
+    }
 
-        root.addView(TextView(this).apply {
-            text = "DG PackBot"
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+    private fun buildHomeTab(): View {
+        val root = pageContainer()
+
+        root.addView(row(topPad = 0).apply {
+            addView(TextView(context).apply {
+                text = "DG PackBot"
+                textSize = 22f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }, weight(1f))
+            addView(smallBtn("Обновить профиль") { checkAccount() })
         })
 
         root.addView(card().apply {
-            accountTv = TextView(context).apply {
+            profileNameTv = TextView(context).apply {
                 text = "Проверяю аккаунт..."
-                textSize = 14f
-                setTextColor(Color.parseColor("#9CA3AF"))
+                textSize = 15.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
             }
-            addView(accountTv)
+            addView(profileNameTv)
 
+            profileStatsTv = TextView(context).apply {
+                textSize = 13f
+                setTextColor(Color.parseColor("#9CA3AF"))
+                setPadding(0, dp(4), 0, 0)
+            }
+            addView(profileStatsTv)
+        })
+
+        root.addView(card().apply {
             statusTv = TextView(context).apply {
                 textSize = 15f
                 setTextColor(Color.WHITE)
-                setPadding(0, dp(6), 0, dp(12))
+                setPadding(0, 0, 0, dp(12))
             }
             addView(statusTv)
 
-            toggleBtn = pillBtn("Запустить", "#22C55E") {
-                saveFields()
-                if (BotState.running) {
-                    stopService(Intent(this@MainActivity, BotService::class.java))
-                } else {
-                    startForegroundService(Intent(this@MainActivity, BotService::class.java))
+            addView(row(topPad = 0).apply {
+                toggleBtn = pillBtn("Запустить", "#16A34A") {
+                    saveFields()
+                    if (BotState.running) {
+                        stopService(Intent(this@MainActivity, BotService::class.java))
+                    } else {
+                        startForegroundService(Intent(this@MainActivity, BotService::class.java))
+                    }
                 }
-            }
-            addView(toggleBtn)
+                addView(toggleBtn, weight(1.3f, end = 6))
+                addView(pillBtn("Открыть сейчас", "#D97706") {
+                    saveFields()
+                    startForegroundService(Intent(this@MainActivity, BotService::class.java).setAction(BotService.ACTION_NOW))
+                }, weight(1f, start = 6))
+            })
 
             addView(row(topPad = 8).apply {
                 addView(pillBtn("Войти (Discord)", "#5865F2") {
@@ -124,6 +213,7 @@ class MainActivity : Activity() {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }, weight(1f, start = 6))
             })
+
             addView(pillBtn("Проверить обновления", "#374151") {
                 Updater.checkAndUpdate(this@MainActivity, silent = false)
             }.apply {
@@ -135,8 +225,120 @@ class MainActivity : Activity() {
         })
 
         root.addView(card().apply {
-            addView(sectionTitle("Настройки"))
+            addView(sectionTitle("Промокод"))
+            addView(row(topPad = 6).apply {
+                promoEt = textEt("Введи код из Discord")
+                addView(promoEt, weight(1f, end = 8))
+                addView(pillBtn("Забрать", "#2563EB") { redeemPromo() })
+            })
+        })
 
+        root.addView(card().apply {
+            addView(row(topPad = 0).apply {
+                addView(sectionTitle("Лог"), weight(1f))
+                addView(smallBtn("Очистить") { BotState.clearLogs(resetOpened = false) })
+            })
+            logTv = TextView(context).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#D1D5DB"))
+                setPadding(0, dp(6), 0, 0)
+            }
+            addView(logTv)
+        })
+
+        return wrapScroll(root)
+    }
+
+    private fun buildDropsTab(): View {
+        val root = pageContainer()
+
+        root.addView(row(topPad = 0).apply {
+            addView(TextView(context).apply {
+                text = "Недавние дропы"
+                textSize = 21f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }, weight(1f))
+            addView(smallBtn("Очистить") {
+                DropsStore.clear()
+                renderDrops()
+            })
+        })
+
+        root.addView(card().apply {
+            searchEt = textEt("Поиск по названию или #рангу").apply {
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                    override fun afterTextChanged(s: Editable?) { renderDrops() }
+                })
+            }
+            addView(searchEt)
+
+            val tierOptions = listOf("Все редкости") + Prefs.TIERS.toList()
+            filterTierSp = Spinner(context).apply {
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, tierOptions)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { renderDrops() }
+                    override fun onNothingSelected(p: AdapterView<*>?) {}
+                }
+            }
+            addView(row(topPad = 8).apply {
+                addView(label("Редкость"), weight(1f))
+                addView(filterTierSp)
+            })
+
+            addView(row(topPad = 8).apply {
+                filterHoloBtn = pillBtn("HOLO", "#232836") {
+                    onlyHolo = !onlyHolo
+                    updateFilterBtns()
+                    renderDrops()
+                }
+                filterNewBtn = pillBtn("NEW", "#232836") {
+                    onlyNew = !onlyNew
+                    updateFilterBtns()
+                    renderDrops()
+                }
+                addView(filterHoloBtn, weight(1f, end = 6))
+                addView(filterNewBtn, weight(1f, start = 6, end = 6))
+                addView(pillBtn("Сброс", "#374151") {
+                    searchEt.setText("")
+                    filterTierSp.setSelection(0)
+                    onlyHolo = false
+                    onlyNew = false
+                    updateFilterBtns()
+                    renderDrops()
+                }, weight(1f, start = 6))
+            })
+        })
+
+        dropsCountTv = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#9CA3AF"))
+            setPadding(dp(4), dp(10), 0, dp(4))
+        }
+        root.addView(dropsCountTv)
+
+        dropsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(dropsList)
+
+        return wrapScroll(root)
+    }
+
+    private fun buildSettingsTab(): View {
+        val root = pageContainer()
+
+        root.addView(TextView(this).apply {
+            text = "Настройки"
+            textSize = 21f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+
+        root.addView(card().apply {
             minBatchEt = numEt(prefs.minBatch)
             maxBatchEt = numEt(prefs.maxBatch)
             addView(rangeRow("Пачка (паков)", minBatchEt, maxBatchEt))
@@ -175,32 +377,172 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(12) }
+                ).apply { topMargin = dp(14) }
             })
         })
 
-        root.addView(card().apply {
-            addView(sectionTitle("Лог"))
-            logTv = TextView(context).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#D1D5DB"))
-                setPadding(0, dp(6), 0, 0)
+        return wrapScroll(root)
+    }
+
+    private fun selectTab(idx: Int) {
+        currentTab = idx
+        tabViews.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
+        navBtns.forEachIndexed { i, tv ->
+            val active = i == idx
+            tv.setTextColor(Color.parseColor(if (active) "#60A5FA" else "#9CA3AF"))
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        }
+        if (idx == 1) renderDrops()
+    }
+
+    private fun updateFilterBtns() {
+        (filterHoloBtn.background as GradientDrawable).setColor(
+            Color.parseColor(if (onlyHolo) "#7C3AED" else "#232836")
+        )
+        (filterNewBtn.background as GradientDrawable).setColor(
+            Color.parseColor(if (onlyNew) "#059669" else "#232836")
+        )
+    }
+
+    private fun renderDrops() {
+        renderedDropsVer = DropsStore.version
+        val all = DropsStore.all()
+        val q = searchEt.text.toString().trim().lowercase(Locale.getDefault()).removePrefix("#")
+        val tierIdx = filterTierSp.selectedItemPosition
+        val wantTier = if (tierIdx > 0) Prefs.TIERS.toList().getOrNull(tierIdx - 1) else null
+
+        val filtered = all.filter { d ->
+            if (wantTier != null && !d.tier.equals(wantTier, ignoreCase = true)) return@filter false
+            if (onlyHolo && !d.holo) return@filter false
+            if (onlyNew && !d.isNew) return@filter false
+            if (q.isNotEmpty() && !d.name.lowercase(Locale.getDefault()).contains(q) && !d.rank.toString().contains(q)) return@filter false
+            true
+        }
+
+        dropsCountTv.text = "Показано: ${filtered.size} из ${all.size}"
+        dropsList.removeAllViews()
+
+        if (filtered.isEmpty()) {
+            dropsList.addView(card().apply {
+                addView(TextView(context).apply {
+                    text = if (all.isEmpty()) "Карт пока нет — они появятся после открытия паков" else "По фильтрам ничего не найдено"
+                    textSize = 13.5f
+                    setTextColor(Color.parseColor("#9CA3AF"))
+                })
+            })
+            return
+        }
+
+        for (item in filtered.take(100)) {
+            dropsList.addView(buildDropCard(item))
+        }
+    }
+
+    private fun buildDropCard(item: DropItem): View {
+        val accent = tierColor(item.tier)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#181C25"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#232836"))
             }
-            addView(logTv)
-            addView(pillBtn("Очистить лог", "#374151") {
-                BotState.clearLogs(resetOpened = false)
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(10) }
-            })
-        })
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
 
-        scroll.addView(root)
-        setContentView(scroll)
-        Updater.checkAndUpdate(this, silent = true)
+            val thumbBox = FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(92), dp(54)).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#111520"))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), accent)
+                }
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, out: Outline) {
+                        out.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat())
+                    }
+                }
+                clipToOutline = true
+            }
+
+            val fallbackTv = TextView(context).apply {
+                text = if (item.rank > 0) "#${item.rank}" else item.tier.take(3).uppercase(Locale.getDefault())
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(accent)
+                gravity = Gravity.CENTER
+            }
+            val iv = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+            }
+            thumbBox.addView(fallbackTv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            thumbBox.addView(iv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            DropsStore.loadThumb(context, item.thumb, iv) { ok ->
+                iv.visibility = if (ok) View.VISIBLE else View.GONE
+                fallbackTv.visibility = if (ok) View.GONE else View.VISIBLE
+            }
+            addView(thumbBox)
+
+            val info = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = weight(1f)
+            }
+            info.addView(TextView(context).apply {
+                text = item.name
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                maxLines = 1
+            })
+            info.addView(TextView(context).apply {
+                text = "#${item.rank} • ${item.tier}"
+                textSize = 12.5f
+                setTextColor(accent)
+                setPadding(0, dp(2), 0, 0)
+            })
+            val tags = row(topPad = 4)
+            if (item.holo) tags.addView(badge("HOLO", "#7C3AED"))
+            if (item.isNew) tags.addView(badge("NEW", "#059669"))
+            tags.addView(TextView(context).apply {
+                text = dropTimeFmt.format(Date(item.time))
+                textSize = 11f
+                setTextColor(Color.parseColor("#6B7280"))
+            })
+            info.addView(tags)
+            addView(info)
+        }
+    }
+
+    private fun tierColor(tier: String): Int = when (tier.lowercase(Locale.getDefault())) {
+        "common" -> Color.parseColor("#9CA3AF")
+        "uncommon" -> Color.parseColor("#4ADE80")
+        "rare" -> Color.parseColor("#60A5FA")
+        "epic" -> Color.parseColor("#C084FC")
+        "legendary" -> Color.parseColor("#FBBF24")
+        "mythic" -> Color.parseColor("#FB7185")
+        "extreme", "apex", "divine", "godlike" -> Color.parseColor("#F87171")
+        else -> Color.parseColor("#E5E7EB")
+    }
+
+    private fun badge(text: String, hex: String) = TextView(this).apply {
+        this.text = text
+        textSize = 10f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        setPadding(dp(6), dp(2), dp(6), dp(2))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor(hex))
+            cornerRadius = dp(6).toFloat()
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(6) }
     }
 
     override fun onResume() {
@@ -230,26 +572,87 @@ class MainActivity : Activity() {
             Color.parseColor(if (BotState.running) "#DC2626" else "#16A34A")
         )
         logTv.text = BotState.dumpLogs().ifEmpty { "Пока пусто" }
+        if (currentTab == 1 && renderedDropsVer != DropsStore.version) renderDrops()
     }
 
     private fun checkAccount() {
         thread {
             val r = runCatching { Net.get(this, "/api/me") }.getOrNull()
-            val text = when {
-                r == null -> "Нет сети"
+            val pair = when {
+                r == null -> "Нет сети" to ""
                 r.code == 200 && r.json != null -> {
-                    val user = r.json.optString("username")
-                    val ps = r.json.optJSONObject("packState")
+                    val j = r.json
+                    val user = j.optString("username").ifEmpty { j.optString("name", "Игрок") }
+                    val ps = j.optJSONObject("packState")
                     val packs = ps?.optInt("packs") ?: 0
                     val cap = ps?.optInt("cap") ?: 10
                     val bonus = ps?.optInt("bonus") ?: 0
-                    "Аккаунт: $user ($packs/$cap${if (bonus > 0) " +$bonus" else ""})"
+                    val rank = firstPositive(j, "rank", "leaderboardRank", "position")
+                    val pts = firstPositive(j, "points", "score", "rating", "xp")
+                    val cards = firstPositive(j, "uniqueCards", "totalCards", "cardsCount", "collectionCount")
+                    val parts = mutableListOf("Паки: $packs/$cap" + if (bonus > 0) " (+$bonus бонус)" else "")
+                    if (rank > 0) parts.add("Ранг: #$rank")
+                    if (pts > 0) parts.add("Очки: $pts")
+                    if (cards > 0) parts.add("Карт: $cards")
+                    user to parts.joinToString("  •  ")
                 }
-                r.code == 403 -> "Cloudflare 403 — нажми Войти"
-                else -> "Не авторизован"
+                r.code == 403 -> "Cloudflare 403" to "Нажми Войти (Discord)"
+                else -> "Не авторизован" to "Нажми Войти (Discord)"
             }
-            runOnUiThread { accountTv.text = text }
+            runOnUiThread {
+                profileNameTv.text = pair.first
+                profileStatsTv.text = pair.second
+            }
         }
+    }
+
+    private fun redeemPromo() {
+        val code = promoEt.text.toString().trim()
+        if (code.isEmpty()) {
+            Toast.makeText(this, "Введи промокод", Toast.LENGTH_SHORT).show()
+            return
+        }
+        thread {
+            val payload = JSONObject().put("code", code)
+            var r = runCatching { Net.post(this, "/api/redeem", payload) }.getOrNull()
+            if (r?.code == 403) {
+                runCatching { Net.refreshCloudflare(this) }
+                r = runCatching { Net.post(this, "/api/redeem", payload) }.getOrNull()
+            }
+            val msg = when {
+                r == null -> "Ошибка сети"
+                r.code in 200..299 -> {
+                    val ok = r.json?.optString("message").orEmpty()
+                        .ifEmpty { r.json?.optString("reward").orEmpty() }
+                        .ifEmpty { "Промокод активирован" }
+                    BotState.log("Промокод $code: $ok")
+                    checkAccount()
+                    ok
+                }
+                else -> r.json?.optString("error").orEmpty()
+                    .ifEmpty { r.json?.optString("message").orEmpty() }
+                    .ifEmpty { "HTTP ${r.code}" }
+            }
+            runOnUiThread {
+                if (r != null && r.code in 200..299) promoEt.setText("")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun firstPositive(j: JSONObject, vararg keys: String): Int {
+        for (k in keys) {
+            val v = j.optInt(k, -1)
+            if (v > 0) return v
+        }
+        val stats = j.optJSONObject("stats")
+        if (stats != null) {
+            for (k in keys) {
+                val v = stats.optInt(k, -1)
+                if (v > 0) return v
+            }
+        }
+        return -1
     }
 
     private fun saveFields() {
@@ -268,6 +671,16 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun wrapScroll(child: View) = ScrollView(this).apply {
+        clipToPadding = false
+        addView(child)
+    }
+
+    private fun pageContainer() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(24))
+    }
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -308,6 +721,19 @@ class MainActivity : Activity() {
         setTextColor(Color.parseColor("#E5E7EB"))
     }
 
+    private fun textEt(hintText: String) = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(Color.parseColor("#6B7280"))
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        isSingleLine = true
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#232836"))
+            cornerRadius = dp(8).toFloat()
+        }
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+    }
+
     private fun numEt(value: Int) = EditText(this).apply {
         inputType = InputType.TYPE_CLASS_NUMBER
         setText(value.toString())
@@ -335,6 +761,14 @@ class MainActivity : Activity() {
             addView(sw)
         }
         return r to sw
+    }
+
+    private fun smallBtn(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 12.5f
+        setTextColor(Color.parseColor("#60A5FA"))
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        setOnClickListener { onClick() }
     }
 
     private fun pillBtn(text: String, hex: String, onClick: () -> Unit) = Button(this).apply {
