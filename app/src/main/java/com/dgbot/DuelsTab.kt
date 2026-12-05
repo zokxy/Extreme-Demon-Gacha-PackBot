@@ -19,7 +19,6 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -345,22 +344,18 @@ class DuelsTab(private val act: Activity) {
         io.shutdownNow()
     }
 
-    private fun apiGet(path: String): Net.Resp {
-        var r = Net.get(act, path)
+    private fun apiGet(path: String) = Net.get(act, path).let { r ->
         if (r.code == 403) {
             runCatching { Net.refreshCloudflare(act) }
-            r = Net.get(act, path)
-        }
-        return r
+            Net.get(act, path)
+        } else r
     }
 
-    private fun apiPost(path: String, body: JSONObject = JSONObject()): Net.Resp {
-        var r = Net.post(act, path, body)
+    private fun apiPost(path: String, body: JSONObject = JSONObject()) = Net.post(act, path, body).let { r ->
         if (r.code == 403) {
             runCatching { Net.refreshCloudflare(act) }
-            r = Net.post(act, path, body)
-        }
-        return r
+            Net.post(act, path, body)
+        } else r
     }
 
     private fun loadLobby() {
@@ -379,16 +374,19 @@ class DuelsTab(private val act: Activity) {
                     renderLobbyError("Нужно войти через Discord")
                     return@post
                 }
-                if (dRes.code != 200 || dRes.json == null) {
+                val dJson = dRes.json
+                if (dRes.code != 200 || dJson == null) {
                     renderLobbyError("Ошибка загрузки: HTTP ${dRes.code}")
                     return@post
                 }
-                lobbyData = dRes.json
-                if (dkRes?.code == 200 && dkRes.json != null) deckData = dkRes.json
-                if (lvRes?.code == 200 && lvRes.json != null) {
-                    liveMatches = lvRes.json.optJSONArray("matches") ?: JSONArray()
+                lobbyData = dJson
+                val dkJson = dkRes?.json
+                if (dkRes != null && dkRes.code == 200 && dkJson != null) deckData = dkJson
+                val lvJson = lvRes?.json
+                if (lvRes != null && lvRes.code == 200 && lvJson != null) {
+                    liveMatches = lvJson.optJSONArray("matches") ?: JSONArray()
                 }
-                val q = dRes.json.optJSONObject("queue")
+                val q = dJson.optJSONObject("queue")
                 queueWaiting = q?.optInt("waiting", 0) ?: 0
                 if (q != null && q.optBoolean("queued", false) && q.optInt("duel", 0) == 0) {
                     val srvNow = q.optLong("serverNow", System.currentTimeMillis())
@@ -554,9 +552,10 @@ class DuelsTab(private val act: Activity) {
                         }, weight(1f))
                         if (inc) {
                             addView(smallBtn("Принять", "#16A34A") { respondChallenge(pId, true) })
-                            addView(smallBtn("Нет", "#374151") { respondChallenge(pId, false) }.apply {
-                                (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(6)
-                            })
+                            addView(smallBtn("Нет", "#374151") { respondChallenge(pId, false) }, LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { marginStart = dp(6) })
                         } else {
                             addView(smallBtn("Отмена", "#374151") { cancelChallenge(pId) })
                         }
@@ -680,10 +679,11 @@ class DuelsTab(private val act: Activity) {
             main.post {
                 queueBusy = false
                 if (destroyed) return@post
-                if (r?.code == 200 && r.json != null) {
-                    handleQueueState(r.json)
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null) {
+                    handleQueueState(json)
                 } else {
-                    toast(r?.json?.optString("error").orEmpty().ifEmpty { "Не удалось войти в очередь" })
+                    toast(json?.optString("error").orEmpty().ifEmpty { "Не удалось войти в очередь" })
                 }
             }
         }
@@ -703,8 +703,9 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiGet("/api/duels/queue") }.getOrNull()
             main.post {
                 if (destroyed || queueSince == null || matchId != null) return@post
-                if (r?.code == 200 && r.json != null) {
-                    handleQueueState(r.json)
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null) {
+                    handleQueueState(json)
                 } else {
                     scheduleQueuePoll()
                 }
@@ -748,7 +749,7 @@ class DuelsTab(private val act: Activity) {
             main.post {
                 if (destroyed) return@post
                 val id = r?.json?.optInt("id", 0) ?: 0
-                if (r?.code in 200..299 && id > 0) {
+                if (r != null && r.code in 200..299 && id > 0) {
                     queueSince = null
                     main.removeCallbacks(queuePollTask)
                     openMatch(id)
@@ -764,7 +765,7 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiPost("/api/duels", JSONObject().put("to", nick)) }.getOrNull()
             main.post {
                 if (destroyed) return@post
-                if (r?.code in 200..299) {
+                if (r != null && r.code in 200..299) {
                     toast("Вызов отправлен: $nick")
                     loadLobby()
                 } else {
@@ -779,7 +780,7 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiPost("/api/duels/$id/respond", JSONObject().put("accept", accept)) }.getOrNull()
             main.post {
                 if (destroyed) return@post
-                if (r?.code in 200..299) {
+                if (r != null && r.code in 200..299) {
                     if (accept) openMatch(id) else loadLobby()
                 } else {
                     toast(r?.json?.optString("error").orEmpty().ifEmpty { "Ошибка" })
@@ -793,7 +794,7 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiPost("/api/duels/$id/cancel") }.getOrNull()
             main.post {
                 if (destroyed) return@post
-                if (r?.code in 200..299) loadLobby() else toast("Не удалось отменить")
+                if (r != null && r.code in 200..299) loadLobby() else toast("Не удалось отменить")
             }
         }
     }
@@ -803,7 +804,7 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiPost("/api/duels/deck/use", JSONObject().put("slot", slot)) }.getOrNull()
             main.post {
                 if (destroyed) return@post
-                if (r?.code in 200..299) {
+                if (r != null && r.code in 200..299) {
                     deckData?.put("active", slot)
                     renderLobby()
                 } else {
@@ -826,11 +827,12 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiGet("/api/duels/$id") }.getOrNull()
             main.post {
                 if (destroyed || matchId != id) return@post
-                if (r?.code == 200 && r.json != null) {
-                    applyMatchState(r.json)
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null) {
+                    applyMatchState(json)
                     scheduleMatchPoll()
                 } else {
-                    toast(r?.json?.optString("error").orEmpty().ifEmpty { "Не удалось открыть матч" })
+                    toast(json?.optString("error").orEmpty().ifEmpty { "Не удалось открыть матч" })
                     exitMatch()
                 }
             }
@@ -857,11 +859,12 @@ class DuelsTab(private val act: Activity) {
             val r = runCatching { apiGet("/api/duels/$id?poll=1") }.getOrNull()
             main.post {
                 if (destroyed || matchId != id) return@post
-                if (r?.code == 200 && r.json != null && !actBusy) {
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null && !actBusy) {
                     val prevUpd = matchJson?.optLong("updatedAt", 0L) ?: 0L
-                    val nextUpd = r.json.optLong("updatedAt", 0L)
+                    val nextUpd = json.optLong("updatedAt", 0L)
                     if (nextUpd >= prevUpd) {
-                        applyMatchState(r.json)
+                        applyMatchState(json)
                     }
                 }
                 if (matchJson?.optString("status") == "active") scheduleMatchPoll()
@@ -906,11 +909,12 @@ class DuelsTab(private val act: Activity) {
             main.post {
                 actBusy = false
                 if (destroyed || matchId != id) return@post
-                if (r?.code == 200 && r.json != null) {
-                    applyMatchState(r.json)
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null) {
+                    applyMatchState(json)
                     scheduleMatchPoll()
                 } else {
-                    toast(r?.json?.optString("error").orEmpty().ifEmpty { "Ход не принят" })
+                    toast(json?.optString("error").orEmpty().ifEmpty { "Ход не принят" })
                     pollMatch()
                 }
             }
@@ -929,11 +933,12 @@ class DuelsTab(private val act: Activity) {
             main.post {
                 actBusy = false
                 if (destroyed || matchId != id) return@post
-                if (r?.code == 200 && r.json != null) {
-                    applyMatchState(r.json)
+                val json = r?.json
+                if (r != null && r.code == 200 && json != null) {
+                    applyMatchState(json)
                     scheduleMatchPoll()
                 } else {
-                    toast(r?.json?.optString("error").orEmpty().ifEmpty { "Не удалось завершить ход" })
+                    toast(json?.optString("error").orEmpty().ifEmpty { "Не удалось завершить ход" })
                     pollMatch()
                 }
             }
@@ -952,7 +957,8 @@ class DuelsTab(private val act: Activity) {
                     val r = runCatching { apiPost("/api/duels/$id/forfeit") }.getOrNull()
                     main.post {
                         if (destroyed || matchId != id) return@post
-                        if (r?.code == 200 && r.json != null) applyMatchState(r.json)
+                        val json = r?.json
+                        if (r != null && r.code == 200 && json != null) applyMatchState(json)
                     }
                 }
             }
@@ -1485,8 +1491,9 @@ class DuelsTab(private val act: Activity) {
                     val r = runCatching { apiPost("/api/duels/$id/chat", JSONObject().put("body", text)) }.getOrNull()
                     main.post {
                         if (destroyed || matchId != id) return@post
-                        if (r?.code in 200..299 && r?.json?.has("chat") == true) {
-                            matchJson?.put("chat", r.json.optJSONArray("chat"))
+                        val chat = r?.json?.optJSONArray("chat")
+                        if (r != null && r.code in 200..299 && chat != null) {
+                            matchJson?.put("chat", chat)
                             toast("Отправлено")
                         } else {
                             toast(r?.json?.optString("error").orEmpty().ifEmpty { "Не отправлено" })
