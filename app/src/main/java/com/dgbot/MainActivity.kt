@@ -49,13 +49,18 @@ class MainActivity : Activity() {
 
     private lateinit var dropsList: LinearLayout
     private lateinit var dropsCountTv: TextView
+    private lateinit var modeInvBtn: Button
+    private lateinit var modeRecentBtn: Button
     private lateinit var searchEt: EditText
     private lateinit var filterTierSp: Spinner
+    private lateinit var sortSp: Spinner
     private lateinit var filterHoloBtn: Button
-    private lateinit var filterNewBtn: Button
+    private lateinit var filterExtraBtn: Button
+    private var showInventory = true
     private var onlyHolo = false
-    private var onlyNew = false
+    private var onlyExtra = false
     private var renderedDropsVer = -1
+    private var renderedInvVer = -1
 
     private lateinit var minBatchEt: EditText
     private lateinit var maxBatchEt: EditText
@@ -255,19 +260,44 @@ class MainActivity : Activity() {
 
         root.addView(row(topPad = 0).apply {
             addView(TextView(context).apply {
-                text = "Недавние дропы"
-                textSize = 21f
+                text = "Дропы и инвентарь"
+                textSize = 20f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
             }, weight(1f))
-            addView(smallBtn("Очистить") {
-                DropsStore.clear()
-                renderDrops()
+            addView(smallBtn("Обновить") {
+                if (showInventory) {
+                    DropsStore.fetchInventory(this@MainActivity) { renderDrops() }
+                    renderDrops()
+                } else {
+                    DropsStore.clear()
+                    renderDrops()
+                }
             })
         })
 
+        root.addView(row(topPad = 10).apply {
+            modeInvBtn = pillBtn("Инвентарь", "#2563EB") {
+                showInventory = true
+                onlyExtra = false
+                updateModeBtns()
+                if (DropsStore.inventory().isEmpty() && !DropsStore.inventoryLoading) {
+                    DropsStore.fetchInventory(this@MainActivity) { renderDrops() }
+                }
+                renderDrops()
+            }
+            modeRecentBtn = pillBtn("Недавние", "#232836") {
+                showInventory = false
+                onlyExtra = false
+                updateModeBtns()
+                renderDrops()
+            }
+            addView(modeInvBtn, weight(1f, end = 6))
+            addView(modeRecentBtn, weight(1f, start = 6))
+        })
+
         root.addView(card().apply {
-            searchEt = textEt("Поиск по названию или #рангу").apply {
+            searchEt = textEt("Поиск: название, #ранг, автор, тег").apply {
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                     override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
@@ -289,24 +319,38 @@ class MainActivity : Activity() {
                 addView(filterTierSp)
             })
 
+            val sortOptions = listOf("По рангу", "По кол-ву", "По очкам", "Сначала новые")
+            sortSp = Spinner(context).apply {
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, sortOptions)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { renderDrops() }
+                    override fun onNothingSelected(p: AdapterView<*>?) {}
+                }
+            }
+            addView(row(topPad = 6).apply {
+                addView(label("Сортировка"), weight(1f))
+                addView(sortSp)
+            })
+
             addView(row(topPad = 8).apply {
                 filterHoloBtn = pillBtn("HOLO", "#232836") {
                     onlyHolo = !onlyHolo
                     updateFilterBtns()
                     renderDrops()
                 }
-                filterNewBtn = pillBtn("NEW", "#232836") {
-                    onlyNew = !onlyNew
+                filterExtraBtn = pillBtn("★ Избр.", "#232836") {
+                    onlyExtra = !onlyExtra
                     updateFilterBtns()
                     renderDrops()
                 }
                 addView(filterHoloBtn, weight(1f, end = 6))
-                addView(filterNewBtn, weight(1f, start = 6, end = 6))
+                addView(filterExtraBtn, weight(1f, start = 6, end = 6))
                 addView(pillBtn("Сброс", "#374151") {
                     searchEt.setText("")
                     filterTierSp.setSelection(0)
+                    sortSp.setSelection(0)
                     onlyHolo = false
-                    onlyNew = false
+                    onlyExtra = false
                     updateFilterBtns()
                     renderDrops()
                 }, weight(1f, start = 6))
@@ -392,40 +436,81 @@ class MainActivity : Activity() {
             tv.setTextColor(Color.parseColor(if (active) "#60A5FA" else "#9CA3AF"))
             tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
         }
-        if (idx == 1) renderDrops()
+        if (idx == 1) {
+            if (showInventory && DropsStore.inventory().isEmpty() && !DropsStore.inventoryLoading) {
+                DropsStore.fetchInventory(this) { renderDrops() }
+            }
+            renderDrops()
+        }
+    }
+
+    private fun updateModeBtns() {
+        (modeInvBtn.background as GradientDrawable).setColor(
+            Color.parseColor(if (showInventory) "#2563EB" else "#232836")
+        )
+        (modeRecentBtn.background as GradientDrawable).setColor(
+            Color.parseColor(if (!showInventory) "#2563EB" else "#232836")
+        )
+        filterExtraBtn.text = if (showInventory) "★ Избр." else "NEW"
+        updateFilterBtns()
     }
 
     private fun updateFilterBtns() {
         (filterHoloBtn.background as GradientDrawable).setColor(
             Color.parseColor(if (onlyHolo) "#7C3AED" else "#232836")
         )
-        (filterNewBtn.background as GradientDrawable).setColor(
-            Color.parseColor(if (onlyNew) "#059669" else "#232836")
+        (filterExtraBtn.background as GradientDrawable).setColor(
+            Color.parseColor(if (onlyExtra) (if (showInventory) "#D97706" else "#059669") else "#232836")
         )
     }
 
     private fun renderDrops() {
         renderedDropsVer = DropsStore.version
-        val all = DropsStore.all()
+        renderedInvVer = DropsStore.inventoryVersion
+        val all = if (showInventory) DropsStore.inventory() else DropsStore.all()
         val q = searchEt.text.toString().trim().lowercase(Locale.getDefault()).removePrefix("#")
         val tierIdx = filterTierSp.selectedItemPosition
         val wantTier = if (tierIdx > 0) Prefs.TIERS.toList().getOrNull(tierIdx - 1) else null
 
-        val filtered = all.filter { d ->
+        var filtered = all.filter { d ->
             if (wantTier != null && !d.tier.equals(wantTier, ignoreCase = true)) return@filter false
-            if (onlyHolo && !d.holo) return@filter false
-            if (onlyNew && !d.isNew) return@filter false
-            if (q.isNotEmpty() && !d.name.lowercase(Locale.getDefault()).contains(q) && !d.rank.toString().contains(q)) return@filter false
+            if (onlyHolo && !(d.holo || d.holoCount > 0)) return@filter false
+            if (onlyExtra && (if (showInventory) !d.favorite else !d.isNew)) return@filter false
+            if (q.isNotEmpty()) {
+                val match = d.name.lowercase(Locale.getDefault()).contains(q) ||
+                    d.rank.toString().contains(q) ||
+                    d.verifier.lowercase(Locale.getDefault()).contains(q) ||
+                    d.publisher.lowercase(Locale.getDefault()).contains(q) ||
+                    d.tags.any { it.lowercase(Locale.getDefault()).contains(q) }
+                if (!match) return@filter false
+            }
             true
         }
 
-        dropsCountTv.text = "Показано: ${filtered.size} из ${all.size}"
+        filtered = when (sortSp.selectedItemPosition) {
+            0 -> filtered.sortedBy { if (it.rank > 0) it.rank else Int.MAX_VALUE }
+            1 -> filtered.sortedByDescending { it.normalCount + it.holoCount }
+            2 -> filtered.sortedByDescending { it.yourScore.takeIf { s -> s > 0 } ?: it.scoreValue }
+            else -> filtered.sortedByDescending { it.time }
+        }
+
+        dropsCountTv.text = when {
+            showInventory && DropsStore.inventoryLoading -> "Загружаю инвентарь..."
+            showInventory && DropsStore.inventoryError.isNotEmpty() -> "Ошибка: ${DropsStore.inventoryError}"
+            else -> "Показано: ${filtered.size} из ${all.size}  •  нажми на карту для деталей"
+        }
         dropsList.removeAllViews()
 
         if (filtered.isEmpty()) {
+            val emptyMsg = when {
+                showInventory && DropsStore.inventoryLoading -> "Подгружаю карты из инвентаря..."
+                showInventory && DropsStore.inventoryError.isNotEmpty() -> "Не удалось загрузить инвентарь (${DropsStore.inventoryError}). Нажми «Обновить»."
+                all.isEmpty() -> if (showInventory) "Инвентарь пуст" else "Карт пока нет — они появятся после открытия паков"
+                else -> "По фильтрам ничего не найдено"
+            }
             dropsList.addView(card().apply {
                 addView(TextView(context).apply {
-                    text = if (all.isEmpty()) "Карт пока нет — они появятся после открытия паков" else "По фильтрам ничего не найдено"
+                    text = emptyMsg
                     textSize = 13.5f
                     setTextColor(Color.parseColor("#9CA3AF"))
                 })
@@ -433,13 +518,13 @@ class MainActivity : Activity() {
             return
         }
 
-        for (item in filtered.take(100)) {
+        for (item in filtered.take(120)) {
             dropsList.addView(buildDropCard(item))
         }
     }
 
     private fun buildDropCard(item: DropItem): View {
-        val accent = tierColor(item.tier)
+        val accent = DropsStore.tierColor(item.tier)
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -453,6 +538,9 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                CardDetailDialog.show(this@MainActivity, item) { renderDrops() }
+            }
 
             val thumbBox = FrameLayout(context).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(92), dp(54)).apply { marginEnd = dp(12) }
@@ -493,40 +581,41 @@ class MainActivity : Activity() {
                 layoutParams = weight(1f)
             }
             info.addView(TextView(context).apply {
-                text = item.name
+                text = (if (item.favorite) "★ " else "") + item.name
                 textSize = 14.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 maxLines = 1
             })
+            val sub = buildString {
+                if (item.rank > 0) append("#${item.rank} • ")
+                append(item.tier)
+                if (item.verifier.isNotBlank()) append(" • ${item.verifier}")
+            }
             info.addView(TextView(context).apply {
-                text = "#${item.rank} • ${item.tier}"
-                textSize = 12.5f
+                text = sub
+                textSize = 12f
                 setTextColor(accent)
+                maxLines = 1
                 setPadding(0, dp(2), 0, 0)
             })
             val tags = row(topPad = 4)
-            if (item.holo) tags.addView(badge("HOLO", "#7C3AED"))
-            if (item.isNew) tags.addView(badge("NEW", "#059669"))
+            if (item.holo || item.holoCount > 0) tags.addView(badge("HOLO", "#7C3AED"))
+            if (!showInventory && item.isNew) tags.addView(badge("NEW", "#059669"))
+            val metaTxt = if (showInventory) {
+                val total = item.normalCount + item.holoCount
+                "×$total" + if (item.holoCount > 0) " (${item.holoCount} holo)" else ""
+            } else {
+                dropTimeFmt.format(Date(item.time))
+            }
             tags.addView(TextView(context).apply {
-                text = dropTimeFmt.format(Date(item.time))
+                text = metaTxt
                 textSize = 11f
-                setTextColor(Color.parseColor("#6B7280"))
+                setTextColor(Color.parseColor("#9CA3AF"))
             })
             info.addView(tags)
             addView(info)
         }
-    }
-
-    private fun tierColor(tier: String): Int = when (tier.lowercase(Locale.getDefault())) {
-        "common" -> Color.parseColor("#9CA3AF")
-        "uncommon" -> Color.parseColor("#4ADE80")
-        "rare" -> Color.parseColor("#60A5FA")
-        "epic" -> Color.parseColor("#C084FC")
-        "legendary" -> Color.parseColor("#FBBF24")
-        "mythic" -> Color.parseColor("#FB7185")
-        "extreme", "apex", "divine", "godlike" -> Color.parseColor("#F87171")
-        else -> Color.parseColor("#E5E7EB")
     }
 
     private fun badge(text: String, hex: String) = TextView(this).apply {
@@ -572,7 +661,9 @@ class MainActivity : Activity() {
             Color.parseColor(if (BotState.running) "#DC2626" else "#16A34A")
         )
         logTv.text = BotState.dumpLogs().ifEmpty { "Пока пусто" }
-        if (currentTab == 1 && renderedDropsVer != DropsStore.version) renderDrops()
+        if (currentTab == 1 && (renderedDropsVer != DropsStore.version || renderedInvVer != DropsStore.inventoryVersion)) {
+            renderDrops()
+        }
     }
 
     private fun checkAccount() {
