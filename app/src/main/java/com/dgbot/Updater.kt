@@ -1,6 +1,7 @@
 package com.dgbot
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -9,6 +10,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
@@ -83,24 +87,95 @@ object Updater {
                     }
                 }
                 if (apkUrl.isEmpty()) {
-                    if (!silent) toast(act, "В релизе $tag ещё собирается APK, попробуй через минуту")
+                    if (!silent) toast(act, "В релизе $tag ещё собирается APK")
                     return@thread
                 }
 
-                toast(act, "Качаю $tag...")
+                val notes = json.optString("body").trim().ifEmpty { "Доступна новая версия $tag (текущая: $localVer)." }
+                act.runOnUiThread {
+                    if (act.isFinishing || act.isDestroyed) return@runOnUiThread
+                    AlertDialog.Builder(act, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Обновление $tag")
+                        .setMessage(notes)
+                        .setPositiveButton("Обновить сейчас") { _, _ -> downloadAndInstall(act, tag, apkUrl) }
+                        .setNegativeButton("Позже", null)
+                        .show()
+                }
+            }.onFailure {
+                if (!silent) toast(act, "Ошибка обновления: ${it.message}")
+            }
+        }
+    }
+
+    private fun downloadAndInstall(act: Activity, tag: String, apkUrl: String) {
+        val pad = (18 * act.resources.displayMetrics.density).toInt()
+        val pb = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+        }
+        val info = TextView(act).apply {
+            text = "Подключаюсь..."
+            setPadding(0, pad / 2, 0, 0)
+        }
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad / 2)
+            addView(pb)
+            addView(info)
+        }
+        val dlg = AlertDialog.Builder(act, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Загрузка $tag")
+            .setView(box)
+            .setCancelable(false)
+            .show()
+
+        thread {
+            runCatching {
                 val dl = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
                     readTimeout = 60_000
                     setRequestProperty("User-Agent", "DG-PackBot")
                 }
+                val total = dl.contentLengthLong
                 val outFile = File(act.cacheDir, "update.apk")
-                dl.inputStream.use { inp -> outFile.outputStream().use { inp.copyTo(it) } }
+                dl.inputStream.use { inp ->
+                    outFile.outputStream().use { out ->
+                        val buf = ByteArray(8192)
+                        var read = 0L
+                        var lastUi = 0L
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            read += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastUi > 120) {
+                                lastUi = now
+                                act.runOnUiThread {
+                                    if (total > 0) {
+                                        pb.isIndeterminate = false
+                                        val pct = ((read * 100) / total).toInt().coerceIn(0, 100)
+                                        pb.progress = pct
+                                        info.text = "$pct%  (${read / 1024} / ${total / 1024} КБ)"
+                                    } else {
+                                        info.text = "Загружено ${read / 1024} КБ..."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 dl.disconnect()
-
-                act.runOnUiThread { install(act) }
+                act.runOnUiThread {
+                    runCatching { dlg.dismiss() }
+                    install(act)
+                }
             }.onFailure {
-                if (!silent) toast(act, "Ошибка обновления: ${it.message}")
+                act.runOnUiThread {
+                    runCatching { dlg.dismiss() }
+                    Toast.makeText(act, "Ошибка загрузки: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
