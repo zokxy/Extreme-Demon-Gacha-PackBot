@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -46,6 +47,7 @@ object BotState {
 
     @Synchronized
     fun init(ctx: Context) {
+        DropsStore.init(ctx)
         if (initialized) return
         initialized = true
         val app = ctx.applicationContext
@@ -132,6 +134,11 @@ class BotService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val act = intent?.action
+        if (act == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!BotState.running) {
             BotState.running = true
             BotState.status = "Запуск..."
@@ -144,12 +151,16 @@ class BotService : Service() {
             } else {
                 startForeground(STATUS_ID, notif)
             }
-            runStep()
-        } else if (intent?.action == ACTION_POKE) {
+            runStep(forceOpen = act == ACTION_NOW)
+        } else if (act == ACTION_NOW) {
+            cancelScheduled()
+            BotState.log("Принудительная проверка")
+            runStep(forceOpen = true)
+        } else if (act == ACTION_POKE) {
             cancelScheduled()
             rollTarget()
             runStep()
-        } else if (intent?.action == ACTION_ALARM) {
+        } else if (act == ACTION_ALARM) {
             runStep()
         }
         return START_STICKY
@@ -172,6 +183,16 @@ class BotService : Service() {
         return PendingIntent.getForegroundService(
             this,
             0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun actionPi(action: String, reqCode: Int): PendingIntent {
+        val intent = Intent(this, BotService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this,
+            reqCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -244,7 +265,7 @@ class BotService : Service() {
         schedule(waitMs)
     }
 
-    private fun runStep() {
+    private fun runStep(forceOpen: Boolean = false) {
         if (!BotState.running) return
         val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dgbot:step").apply {
             setReferenceCounted(false)
@@ -252,7 +273,7 @@ class BotService : Service() {
         }
         exec.execute {
             try {
-                runCatching { step() }.onFailure(::onError)
+                runCatching { step(forceOpen) }.onFailure(::onError)
             } finally {
                 if (wl.isHeld) wl.release()
             }
@@ -281,11 +302,11 @@ class BotService : Service() {
         }
     }
 
-    private fun step() {
+    private fun step(forceOpen: Boolean) {
         if (!BotState.running) return
         BotState.nextAt = 0L
 
-        if (prefs.inSleepWindow()) {
+        if (!forceOpen && prefs.inSleepWindow()) {
             setStatus("Ночная пауза до ${prefs.sleepTo}:00")
             schedule(5 * 60_000L)
             return
@@ -332,7 +353,7 @@ class BotService : Service() {
         val cap = ps.optInt("cap", 10)
         val avail = packs + if (prefs.openBonus) bonus else 0
 
-        if (avail > 0 && (avail >= targetBatch || packs >= cap)) {
+        if (avail > 0 && (forceOpen || avail >= targetBatch || packs >= cap)) {
             val payload = JSONObject()
                 .put("requestId", UUID.randomUUID().toString())
                 .put("count", avail)
@@ -392,6 +413,7 @@ class BotService : Service() {
     }
 
     private fun processDrops(cards: JSONArray) {
+        DropsStore.addCards(cards)
         val alerts = mutableListOf<String>()
         for (i in 0 until cards.length()) {
             val c = cards.getJSONObject(i)
@@ -430,12 +452,16 @@ class BotService : Service() {
 
     private fun buildStatusNotif(text: String): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val nowAct = Notification.Action.Builder(null as Icon?, "Открыть сейчас", actionPi(ACTION_NOW, 1)).build()
+        val stopAct = Notification.Action.Builder(null as Icon?, "Стоп", actionPi(ACTION_STOP, 2)).build()
         return Notification.Builder(this, CH_STATUS)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("DG PackBot")
             .setContentText(text)
             .setContentIntent(pi)
             .setOngoing(true)
+            .addAction(nowAct)
+            .addAction(stopAct)
             .build()
     }
 
@@ -446,6 +472,8 @@ class BotService : Service() {
 
     companion object {
         const val ACTION_POKE = "com.dgbot.POKE"
+        const val ACTION_NOW = "com.dgbot.NOW"
+        const val ACTION_STOP = "com.dgbot.STOP"
         private const val ACTION_ALARM = "com.dgbot.ALARM"
         private const val CH_STATUS = "bot_status"
         private const val CH_DROP = "bot_drop"
