@@ -6,7 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -19,6 +21,7 @@ import android.os.Looper
 import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,8 +31,12 @@ import java.util.concurrent.Executors
 
 object BotState {
     private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    private val entries = ArrayDeque<String>(64)
+    private val entries = ArrayDeque<String>(80)
+    private var logFile: File? = null
+    private var statePrefs: SharedPreferences? = null
+    private var initialized = false
 
     @Volatile var running = false
     @Volatile var status = "Остановлен"
@@ -37,10 +44,58 @@ object BotState {
     @Volatile var nextAt = 0L
     @Volatile var onUpdate: (() -> Unit)? = null
 
+    @Synchronized
+    fun init(ctx: Context) {
+        if (initialized) return
+        initialized = true
+        val app = ctx.applicationContext
+        val f = File(app.filesDir, "bot.log")
+        val sp = app.getSharedPreferences("dgbot_state", Context.MODE_PRIVATE)
+        logFile = f
+        statePrefs = sp
+        opened = sp.getInt("opened", 0)
+        if (f.exists()) {
+            runCatching {
+                val lines = f.readLines().takeLast(80)
+                synchronized(entries) {
+                    entries.clear()
+                    entries.addAll(lines)
+                }
+            }
+        }
+    }
+
+    fun addOpened(count: Int) {
+        opened += count
+        val total = opened
+        io.execute {
+            statePrefs?.edit()?.putInt("opened", total)?.apply()
+        }
+        notifyUi()
+    }
+
     fun log(msg: String) {
+        val line = "${timeFmt.format(Date())}  $msg"
+        val snapshot: String
         synchronized(entries) {
-            if (entries.size >= 60) entries.removeFirst()
-            entries.addLast("${timeFmt.format(Date())}  $msg")
+            if (entries.size >= 80) entries.removeFirst()
+            entries.addLast(line)
+            snapshot = entries.joinToString("\n")
+        }
+        io.execute {
+            runCatching { logFile?.writeText(snapshot) }
+        }
+        notifyUi()
+    }
+
+    fun clearLogs(resetOpened: Boolean = false) {
+        synchronized(entries) {
+            entries.clear()
+        }
+        if (resetOpened) opened = 0
+        io.execute {
+            runCatching { logFile?.delete() }
+            if (resetOpened) statePrefs?.edit()?.putInt("opened", 0)?.apply()
         }
         notifyUi()
     }
@@ -66,6 +121,7 @@ class BotService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        BotState.init(this)
         prefs = Prefs(this)
         nm = getSystemService(NotificationManager::class.java)
         am = getSystemService(AlarmManager::class.java)
@@ -179,6 +235,15 @@ class BotService : Service() {
         }
     }
 
+    private fun scheduleBackoff(reason: String, minMin: Int, maxMin: Int) {
+        val waitMs = (minMin * 60..maxMin * 60).random() * 1000L
+        BotState.nextAt = System.currentTimeMillis() + waitMs
+        val at = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(BotState.nextAt))
+        BotState.log("$reason, пауза до $at")
+        setStatus("$reason, повтор в $at")
+        schedule(waitMs)
+    }
+
     private fun runStep() {
         if (!BotState.running) return
         val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dgbot:step").apply {
@@ -244,6 +309,16 @@ class BotService : Service() {
             return
         }
 
+        if (r.code == 503 || r.json?.optBoolean("maintenance") == true) {
+            scheduleBackoff("Техработы (503)", 5, 10)
+            return
+        }
+
+        if (r.code == 429) {
+            scheduleBackoff("Лимит запросов (429)", 5, 10)
+            return
+        }
+
         var ps = r.json
         if (r.code != 200 || ps == null) {
             BotState.log("/api/packs -> HTTP ${r.code}")
@@ -267,11 +342,19 @@ class BotService : Service() {
                 Net.refreshCloudflare(this)
                 openResp = withDnsRetry { Net.post(this, "/api/packs/open", payload) }
             }
+            if (openResp.code == 503 || openResp.json?.optBoolean("maintenance") == true) {
+                scheduleBackoff("Техработы (503)", 5, 10)
+                return
+            }
+            if (openResp.code == 429) {
+                scheduleBackoff("Лимит запросов (429)", 5, 10)
+                return
+            }
             val data = openResp.json
             if (openResp.code == 200 && data != null) {
                 val openedNow = data.optInt("opened", avail)
                 val cards = data.optJSONArray("cards") ?: JSONArray()
-                BotState.opened += openedNow
+                BotState.addOpened(openedNow)
                 BotState.log("Открыто $openedNow пак. (${cards.length()} карт)")
                 processDrops(cards)
                 ps = data.optJSONObject("packState") ?: ps
