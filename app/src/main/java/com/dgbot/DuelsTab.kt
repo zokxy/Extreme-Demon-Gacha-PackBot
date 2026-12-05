@@ -1555,7 +1555,7 @@ class DuelsTab(private val act: Activity) {
             actBusy -> "Отправляю ход..."
             pending != null -> when (pendingKind) {
                 "discard" -> "Сбрось карту из руки (ост.: ${pending.optInt("left", 1)})"
-                "silence" -> "Выбери врага для Silence"
+                "silence" -> "Выбери врага для Тишины"
                 "mimic" -> "Выбери врага для копирования"
                 else -> "Выбери цель"
             }
@@ -1786,8 +1786,8 @@ class DuelsTab(private val act: Activity) {
             val kind = pending.optString("kind")
             infoTitleTv.text = when (kind) {
                 "discard" -> "Нужно сбросить карту (${pending.optInt("left", 1)})"
-                "silence" -> "Способность Silence"
-                "mimic" -> "Способность Copy / Mimic"
+                "silence" -> "Способность Тишина"
+                "mimic" -> "Способность Мимик"
                 else -> "Обязательный выбор"
             }
             infoDescTv.text = when (kind) {
@@ -1818,7 +1818,7 @@ class DuelsTab(private val act: Activity) {
                 }
                 selFrom == "board" -> when {
                     tg.slots.any { it.startsWith("them-") } && tg.player -> "Тапни по жёлтому врагу или по полосе $oppName сверху."
-                    tg.slots.any { it.startsWith("them-") } -> "Тапни по подсвеченному врагу (Taunt нужно бить первым)."
+                    tg.slots.any { it.startsWith("them-") } -> "Тапни по подсвеченному врагу (Провокацию нужно бить первой)."
                     tg.player -> "У врага нет преград — тапни по полосе $oppName сверху!"
                     tg.slots.any { it.startsWith("you-") } -> "Можно пожертвовать союзника — тапни на жёлтого своего юнита."
                     c.frozen -> "Юнит заморожен и пропускает атаку в этот ход."
@@ -2192,6 +2192,8 @@ class DuelsTab(private val act: Activity) {
     private fun parseCard(o: JSONObject, rules: JSONObject, overrideAtk: Int): DuelCardData {
         val abKey = o.optString("ability")
         val ab = rules.optJSONObject("abilities")?.optJSONObject(abKey)
+        val rawAbName = ab?.optString("name").orEmpty().ifEmpty { abKey }
+        val rawAbText = ab?.optString("text").orEmpty()
         val rawSafe = o.opt("safe")
         val safeBool = rawSafe == true || (rawSafe is Number && rawSafe.toInt() > 0)
         val safeHits = if (rawSafe is Number) rawSafe.toInt() else if (rawSafe == true) 1 else 0
@@ -2204,8 +2206,8 @@ class DuelsTab(private val act: Activity) {
             type = o.optString("type", "unit"),
             cost = o.optInt("cost", 0),
             ability = abKey,
-            abilityName = ab?.optString("name").orEmpty().ifEmpty { abKey },
-            abilityText = ab?.optString("text").orEmpty(),
+            abilityName = DuelRu.name(abKey, rawAbName),
+            abilityText = DuelRu.desc(abKey, rawAbText),
             abilityTarget = ab?.optString("target").orEmpty(),
             atk = atkVal,
             baseAtk = o.optInt("baseAtk", o.optInt("atk", atkVal)),
@@ -2241,8 +2243,8 @@ class DuelsTab(private val act: Activity) {
         val text = buildString {
             append("• Цель: снизить жизни (❤) соперника с $lp до 0. После $rounds раундов побеждает тот, у кого больше ❤.\n\n")
             append("• Энергия (◆): в 1-м раунде даётся 1 энергия, затем +1 каждый раунд (до $maxEn). Ходящий вторым получает +1 бонусную энергию в свой первый ход. На ход даётся $secs сек.\n\n")
-            append("• Юниты (UNIT): выкладываются на свободный слот за энергию и могут бить сразу (кроме самого первого хода дуэли). При ударе юниты НЕ получают ответный урон, если у цели нет Thorns.\n\n")
-            append("• Атака по игроку: можно бить соперника напрямую, только если у него нет юнитов на столе (юниты с Flight умеют перелетать через стол). Юнитов с Taunt нужно атаковать первыми.\n\n")
+            append("• Юниты (UNIT): выкладываются на свободный слот за энергию и могут бить сразу (кроме самого первого хода дуэли). При ударе юниты НЕ получают ответный урон, если у цели нет Шипов.\n\n")
+            append("• Атака по игроку: можно бить соперника напрямую, только если у него нет юнитов на столе (юниты с Полётом умеют перелетать через стол). Юнитов с Провокацией нужно атаковать первыми.\n\n")
             append("• Заклинания (SPELL): срабатывают сразу — либо по кнопке «✦ Применить», либо по выбранному юниту.\n\n")
             append("• Колода и сброс: максимум $maxH карт в руке. Когда колода пуста, весь сброс автоматически замешивается обратно.")
         }
@@ -2311,13 +2313,23 @@ class DuelsTab(private val act: Activity) {
     }
 
     private fun showCardInfoDialog(c: DuelCardData) {
+        val rawAb = matchRules?.optJSONObject("abilities")?.optJSONObject(c.ability)
+        val rawName = rawAb?.optString("name").orEmpty()
+        val rawText = rawAb?.optString("text").orEmpty()
+
         val sb = StringBuilder()
         sb.append(if (c.type == "spell") "Заклинание" else "Юнит")
         sb.append(" • ${c.tier} • ⚡${c.cost}\n")
         if (c.type != "spell") sb.append("Атака: ⚔ ${c.atk}   Здоровье: ❤ ${c.hp.coerceAtLeast(0)}/${c.maxHp}\n")
-        sb.append("\nСпособность — ${c.abilityName}")
+        val abTitle = if (rawName.isNotEmpty() && !rawName.equals(c.abilityName, true)) {
+            "${c.abilityName} ($rawName)"
+        } else c.abilityName
+        sb.append("\nСпособность — $abTitle")
         if (c.silenced) sb.append(" (ОТКЛЮЧЕНО)")
         sb.append(":\n${c.abilityText}")
+        if (rawText.isNotEmpty() && !rawText.equals(c.abilityText, true)) {
+            sb.append("\n\nОригинал: $rawText")
+        }
 
         val st = ArrayList<String>()
         if (c.ready) st.add("⚔ Готов атаковать в этот ход")
@@ -2328,8 +2340,8 @@ class DuelsTab(private val act: Activity) {
         if (c.silenced) st.add("🔇 Тишина: способность отключена")
         if (c.stolen) st.add("⇄ Под контролем другой стороны до конца хода")
         if (c.poison > 0) st.add("☠ Яд: -1 HP в начале хода владельца (ост.: ${c.poison})")
-        if (c.doom > 0) st.add("⏳ Doomsday: сработает через ${c.doom} ход.")
-        if (c.lust > 0) st.add("🔥 Bloodlust: +${c.lust} ATK и +${c.lust} HP до следующего хода")
+        if (c.doom > 0) st.add("⏳ Судный день: сработает через ${c.doom} ход.")
+        if (c.lust > 0) st.add("🔥 Жажда крови: +${c.lust} ATK и +${c.lust} HP до следующего хода")
         if (c.boosted > 0) st.add("⚡ Усилен на этот ход (+${c.boosted} ATK)")
         if (c.learned > 0) st.add("📈 Накопленный рост (+${c.learned} ATK)")
         if (st.isNotEmpty()) sb.append("\n\nАктивные эффекты:\n").append(st.joinToString("\n"))
@@ -2353,8 +2365,8 @@ class DuelsTab(private val act: Activity) {
                 "play" -> "$side выставил ${e.optJSONObject("card")?.optString("name").orEmpty()}"
                 "spell" -> "$side применил ${e.optJSONObject("card")?.optString("name").orEmpty()}"
                 "attack" -> "$side: ${e.optString("name")} → ${e.optString("targetName").ifEmpty { "игроку" }} (-${e.optInt("dmg")})"
-                "effect", "hit" -> "${e.optString("why")}: -${e.optInt("dmg")} (${e.optString("name").ifEmpty { side }})"
-                "heal", "restore" -> "+${e.optInt("amount")} HP (${e.optString("why")})"
+                "effect", "hit" -> "${DuelRu.name("", e.optString("why"))}: -${e.optInt("dmg")} (${e.optString("name").ifEmpty { side }})"
+                "heal", "restore" -> "+${e.optInt("amount")} HP (${DuelRu.name("", e.optString("why"))})"
                 "destroy" -> "Уничтожен: ${e.optString("name")}"
                 "over" -> "Конец матча (${e.optString("reason")})"
                 else -> continue
