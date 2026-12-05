@@ -6,6 +6,10 @@ import java.util.Calendar
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("bot_cfg", Context.MODE_PRIVATE)
 
+    var autoStart: Boolean
+        get() = sp.getBoolean("auto_start", false)
+        set(v) = sp.edit().putBoolean("auto_start", v).apply()
+
     var minBatch: Int
         get() = sp.getInt("minBatch", 1)
         set(v) = sp.edit().putInt("minBatch", v.coerceIn(1, 10)).apply()
