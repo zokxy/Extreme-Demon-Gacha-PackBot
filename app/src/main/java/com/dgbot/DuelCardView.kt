@@ -66,7 +66,8 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
     private val fallbackTv: TextView
     private val statusTv: TextView
     private val nameTv: TextView
-    private val abTv: TextView
+    private val abNameTv: TextView
+    private val abDescTv: TextView
     private val footRow: LinearLayout
     private val atkTv: TextView
     private val hpTv: TextView
@@ -75,7 +76,7 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
     private val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(1f)
-        color = Color.parseColor("#2EFFFFFF")
+        color = Color.parseColor("#22FFFFFF")
     }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenMatrix = Matrix()
@@ -90,26 +91,27 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
 
     init {
         setWillNotDraw(false)
-        elevation = dp(if (compact) 4f else 6f)
+        elevation = dp(if (compact) 4f else 7f)
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, out: Outline) {
-                out.setRoundRect(0, 0, v.width, v.height, dp(if (compact) 8f else 10f))
+                out.setRoundRect(0, 0, v.width, v.height, dp(if (compact) 9f else 11f))
             }
         }
         clipToOutline = true
 
         frameBg = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#251624"), Color.parseColor("#0D111A"))
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#1D1A26"), Color.parseColor("#111017"))
         ).apply {
-            cornerRadius = dp(if (compact) 8f else 10f)
-            setStroke(dp(2f).toInt(), Color.parseColor("#60A5FA"))
+            cornerRadius = dp(if (compact) 9f else 11f)
+            setStroke(dp(1.8f).toInt(), Color.parseColor("#60A5FA"))
         }
 
-        val pad = dp(if (compact) 4f else 6f).toInt()
+        val padH = dp(if (compact) 4.5f else 7f).toInt()
+        val padV = dp(if (compact) 3.5f else 5.5f).toInt()
         frontBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(if (compact) 3f else 5f).toInt(), pad, dp(if (compact) 3f else 5f).toInt())
+            setPadding(padH, padV, padH, padV)
             background = frameBg
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
@@ -121,15 +123,15 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         costTv = TextView(ctx).apply {
             textSize = if (compact) 9.5f else 11.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(Color.parseColor("#93C5FD"))
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
         typeTv = TextView(ctx).apply {
             textSize = if (compact) 6.5f else 7.5f
             setTypeface(null, Typeface.BOLD)
-            setPadding(dp(3f).toInt(), dp(1f).toInt(), dp(3f).toInt(), dp(1f).toInt())
+            setPadding(dp(4f).toInt(), dp(1.2f).toInt(), dp(4f).toInt(), dp(1.2f).toInt())
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#77000000"))
+                setColor(Color.parseColor("#2A324B"))
                 cornerRadius = dp(4f)
             }
         }
@@ -138,14 +140,21 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         frontBox.addView(header)
 
         val artFrame = FrameLayout(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = dp(if (compact) 2f else 4f).toInt()
-                bottomMargin = dp(if (compact) 2f else 4f).toInt()
+            layoutParams = if (compact) {
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                    topMargin = dp(2.5f).toInt()
+                    bottomMargin = dp(2.5f).toInt()
+                }
+            } else {
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48f).toInt()).apply {
+                    topMargin = dp(4f).toInt()
+                    bottomMargin = dp(4f).toInt()
+                }
             }
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#090D16"))
+                setColor(Color.parseColor("#0B0A10"))
                 cornerRadius = dp(5f)
-                setStroke(dp(1f).toInt(), Color.parseColor("#334155"))
+                setStroke(dp(0.8f).toInt(), Color.parseColor("#2E2A3A"))
             }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, out: Outline) {
@@ -156,7 +165,7 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         }
 
         fallbackTv = TextView(ctx).apply {
-            textSize = if (compact) 14f else 18f
+            textSize = if (compact) 13f else 16f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
@@ -167,9 +176,9 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         statusTv = TextView(ctx).apply {
             textSize = if (compact) 8f else 9f
             setTextColor(Color.WHITE)
-            setPadding(dp(3f).toInt(), dp(1f).toInt(), dp(3f).toInt(), dp(1f).toInt())
+            setPadding(dp(3.5f).toInt(), dp(1f).toInt(), dp(3.5f).toInt(), dp(1f).toInt())
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#AA090D16"))
+                setColor(Color.parseColor("#CC0D0B14"))
                 cornerRadius = dp(4f)
             }
             visibility = View.GONE
@@ -189,7 +198,7 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         frontBox.addView(artFrame)
 
         nameTv = TextView(ctx).apply {
-            textSize = if (compact) 8.5f else 10.5f
+            textSize = if (compact) 8.5f else 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             maxLines = 1
@@ -197,13 +206,30 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         }
         frontBox.addView(nameTv)
 
-        abTv = TextView(ctx).apply {
+        abNameTv = TextView(ctx).apply {
             textSize = if (compact) 7.5f else 8.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        frontBox.addView(abTv)
+        frontBox.addView(abNameTv)
+
+        abDescTv = TextView(ctx).apply {
+            textSize = if (compact) 6.5f else 8f
+            setTextColor(Color.parseColor("#A1A1AA"))
+            maxLines = if (compact) 1 else 3
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 0.96f)
+            layoutParams = if (compact) {
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            } else {
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                    topMargin = dp(1f).toInt()
+                }
+            }
+        }
+        frontBox.addView(abDescTv)
 
         footRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -229,17 +255,16 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
             gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1E1B4B"), Color.parseColor("#0F172A"))
+                intArrayOf(Color.parseColor("#7C3AED"), Color.parseColor("#4C1D95"))
             ).apply {
-                cornerRadius = dp(if (compact) 8f else 10f)
-                setStroke(dp(2f).toInt(), Color.parseColor("#475569"))
+                cornerRadius = dp(if (compact) 7f else 9f)
+                setStroke(dp(1.5f).toInt(), Color.parseColor("#A78BFA"))
             }
             visibility = View.GONE
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             addView(TextView(ctx).apply {
-                text = "◆"
-                textSize = if (compact) 16f else 22f
-                setTextColor(Color.parseColor("#EF4444"))
+                text = "😈"
+                textSize = if (compact) 11f else 18f
                 gravity = Gravity.CENTER
             })
         }
@@ -263,40 +288,50 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
         val strokeColor = when {
             isTarget -> Color.parseColor("#F59E0B")
             isSelected -> Color.parseColor("#38BDF8")
-            onBoard && c.ready -> Color.parseColor("#22C55E")
+            onBoard && c.ready -> Color.parseColor("#4ADE80")
             else -> tierColor
         }
-        val strokeW = dp(if (isTarget || isSelected || (onBoard && c.ready)) 2.6f else 2f).toInt()
-        val topTint = blendDark(if (c.type == "spell") Color.parseColor("#A855F7") else tierColor, 0.28f)
-        frameBg.colors = intArrayOf(topTint, Color.parseColor("#0D111A"))
+        val strokeW = dp(if (isTarget || isSelected || (onBoard && c.ready)) 2.4f else 1.5f).toInt()
+        val topTint = blendDark(if (c.type == "spell") Color.parseColor("#8B5CF6") else tierColor, 0.22f)
+        frameBg.colors = intArrayOf(topTint, Color.parseColor("#111017"))
         frameBg.setStroke(strokeW, strokeColor)
 
         costTv.text = "⚡${c.cost}"
         typeTv.text = when {
-            c.type == "spell" -> "SPL"
-            c.token -> "TKN"
-            else -> c.tier.take(3).uppercase(Locale.getDefault())
+            c.type == "spell" -> "SPELL"
+            c.token -> "TOKEN"
+            else -> "UNIT"
         }
-        typeTv.setTextColor(if (c.type == "spell") Color.parseColor("#D8B4FE") else tierColor)
+        typeTv.setTextColor(
+            Color.parseColor(
+                when {
+                    c.type == "spell" -> "#C4B5FD"
+                    c.token -> "#E5E7EB"
+                    else -> "#93C5FD"
+                }
+            )
+        )
 
         nameTv.text = c.name
-        abTv.text = if (c.silenced) "✕ ${c.abilityName}" else c.abilityName
-        abTv.setTextColor(Color.parseColor(if (c.silenced) "#F87171" else "#94A3B8"))
+        abNameTv.text = if (c.silenced) "✕ ${c.abilityName}" else c.abilityName
+        abNameTv.setTextColor(Color.parseColor(if (c.silenced) "#F87171" else "#D4D4D8"))
+        abDescTv.text = c.abilityText
+        abDescTv.visibility = if (!compact && c.abilityText.isNotBlank()) View.VISIBLE else View.GONE
 
         if (c.type == "spell") {
             footRow.visibility = View.GONE
         } else {
             footRow.visibility = View.VISIBLE
-            atkTv.text = "⚔${c.atk}"
+            atkTv.text = "⚔ ${c.atk}"
             atkTv.setTextColor(
                 when {
                     c.zeroed -> Color.parseColor("#94A3B8")
                     c.atk > c.baseAtk -> Color.parseColor("#4ADE80")
-                    else -> Color.parseColor("#FDE047")
+                    else -> Color.parseColor("#FBBF24")
                 }
             )
             val hpCur = c.hp.coerceAtLeast(0)
-            hpTv.text = if (onBoard && c.maxHp > 0 && hpCur < c.maxHp) "❤$hpCur/${c.maxHp}" else "❤$hpCur"
+            hpTv.text = if (onBoard && c.maxHp > 0 && hpCur < c.maxHp) "❤ $hpCur/${c.maxHp}" else "❤ $hpCur"
             hpTv.setTextColor(Color.parseColor(if (hpCur < c.maxHp) "#FB7185" else "#F87171"))
         }
 
@@ -322,7 +357,7 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
             }
         }
 
-        alpha = if (dimmed) 0.52f else 1f
+        alpha = if (dimmed) 0.48f else 1f
         hasFoil = c.cost >= 8 || c.tier.equals("Mythic", true) || c.tier.equals("Apex", true)
         updateFoilAnim()
         invalidate()
@@ -359,7 +394,7 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
 
         val inset = dp(3f)
         rect.set(inset, inset, w - inset, h - inset)
-        canvas.drawRoundRect(rect, dp(if (compact) 5f else 7f), dp(if (compact) 5f else 7f), innerBorderPaint)
+        canvas.drawRoundRect(rect, dp(if (compact) 6f else 8f), dp(if (compact) 6f else 8f), innerBorderPaint)
 
         if (hasFoil && !isFaceDown) {
             if (sheenShader == null || sheenW != w || sheenH != h) {
@@ -419,9 +454,9 @@ class DuelCardView(ctx: Context, private val compact: Boolean = false) : FrameLa
     }
 
     private fun blendDark(color: Int, factor: Float): Int {
-        val r = (Color.red(color) * factor + 15 * (1f - factor)).toInt().coerceIn(0, 255)
-        val g = (Color.green(color) * factor + 23 * (1f - factor)).toInt().coerceIn(0, 255)
-        val b = (Color.blue(color) * factor + 42 * (1f - factor)).toInt().coerceIn(0, 255)
+        val r = (Color.red(color) * factor + 20 * (1f - factor)).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor + 18 * (1f - factor)).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor + 26 * (1f - factor)).toInt().coerceIn(0, 255)
         return Color.rgb(r, g, b)
     }
 
