@@ -31,18 +31,18 @@ jobs:
             echo "$KS_B64" | tr -d '\r\n ' | base64 -d > app/bot.keystore
           fi
 
-      - name: Build APK
+      - name: Build Release APK
         env:
           APP_VERSION: ${{ github.event.release.tag_name || '1.0.0' }}
           KS_PASS: ${{ secrets.KEYSTORE_PASS }}
-        run: gradle assembleDebug
+        run: gradle assembleRelease
 
       - name: Upload Artifact
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v6
         with:
           name: demongacha-bot-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
 
       - name: Attach APK to Release
         if: github.event_name == 'release'
@@ -50,5 +50,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event.release.tag_name }}"
-          cp app/build/outputs/apk/debug/app-debug.apk "DG-PackBot-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "DG-PackBot-${TAG}.apk"
           gh release upload "$TAG" "DG-PackBot-${TAG}.apk" --clobber
