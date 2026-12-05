@@ -21,16 +21,28 @@ android {
         create("bot") {
             val ks = file("bot.keystore")
             if (ks.exists()) {
+                val ksPass = System.getenv("KS_PASS").orEmpty().trim().ifEmpty { "dgbot123" }
                 storeFile = ks
-                storePassword = System.getenv("KS_PASS") ?: "dgbot123"
+                storePassword = ksPass
                 keyAlias = "bot"
-                keyPassword = System.getenv("KS_PASS") ?: "dgbot123"
+                keyPassword = ksPass
             }
         }
     }
 
     buildTypes {
         getByName("debug") {
+            if (file("bot.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("bot")
+            }
+        }
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (file("bot.keystore").exists()) {
                 signingConfig = signingConfigs.getByName("bot")
             }
