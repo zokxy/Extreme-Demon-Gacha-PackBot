@@ -49,6 +49,7 @@ class MainActivity : Activity() {
 
     private lateinit var dropsList: LinearLayout
     private lateinit var dropsCountTv: TextView
+    private lateinit var dropsActionBtn: TextView
     private lateinit var modeInvBtn: Button
     private lateinit var modeRecentBtn: Button
     private lateinit var searchEt: EditText
@@ -61,6 +62,8 @@ class MainActivity : Activity() {
     private var onlyExtra = false
     private var renderedDropsVer = -1
     private var renderedInvVer = -1
+
+    private lateinit var duelsTab: DuelsTab
 
     private lateinit var minBatchEt: EditText
     private lateinit var maxBatchEt: EditText
@@ -114,8 +117,9 @@ class MainActivity : Activity() {
 
         val homeView = buildHomeTab()
         val dropsView = buildDropsTab()
+        duelsTab = DuelsTab(this)
         val settingsView = buildSettingsTab()
-        tabViews = listOf(homeView, dropsView, settingsView)
+        tabViews = listOf(homeView, dropsView, duelsTab.view, settingsView)
         tabViews.forEach { contentHost.addView(it) }
 
         val divider = View(this).apply {
@@ -128,7 +132,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#141821"))
         }
 
-        navBtns = listOf("Главная", "Дропы", "Настройки").mapIndexed { idx, title ->
+        navBtns = listOf("Главная", "Дропы", "Дуэли", "Настройки").mapIndexed { idx, title ->
             TextView(this).apply {
                 text = title
                 textSize = 13.5f
@@ -265,7 +269,7 @@ class MainActivity : Activity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
             }, weight(1f))
-            addView(smallBtn("Обновить") {
+            dropsActionBtn = smallBtn("Обновить") {
                 if (showInventory) {
                     DropsStore.fetchInventory(this@MainActivity) { renderDrops() }
                     renderDrops()
@@ -273,7 +277,8 @@ class MainActivity : Activity() {
                     DropsStore.clear()
                     renderDrops()
                 }
-            })
+            }
+            addView(dropsActionBtn)
         })
 
         root.addView(row(topPad = 10).apply {
@@ -441,6 +446,8 @@ class MainActivity : Activity() {
                 DropsStore.fetchInventory(this) { renderDrops() }
             }
             renderDrops()
+        } else if (idx == 2) {
+            duelsTab.ensureLoaded()
         }
     }
 
@@ -451,6 +458,7 @@ class MainActivity : Activity() {
         (modeRecentBtn.background as GradientDrawable).setColor(
             Color.parseColor(if (!showInventory) "#2563EB" else "#232836")
         )
+        dropsActionBtn.text = if (showInventory) "Обновить" else "Очистить"
         filterExtraBtn.text = if (showInventory) "★ Избр." else "NEW"
         updateFilterBtns()
     }
@@ -646,6 +654,17 @@ class MainActivity : Activity() {
         BotState.onUpdate = null
         uiHandler.removeCallbacks(tick)
         super.onPause()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (currentTab == 2 && duelsTab.handleBack()) return
+        super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        duelsTab.destroy()
+        super.onDestroy()
     }
 
     private fun syncUi() {
